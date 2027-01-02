@@ -16,6 +16,11 @@ For Z3 it is a number, 0 for nil, so everything that can hold a number can hold 
 could use it too and if it has no requires. So it always returns, returns the same for the same arguments and changes nothing. That is what
 'is_pure' says, and then call!T(number, arguments...) is what it returns. One that gets a pointer can do anything with what is behind it. It
 can always be a value, but it can only be called where it is known which one it is, and then that is a call like any other.
+A func or a pred of the clauses can be one too: twice(shift, x). And so can one without a name that uses what is around it:
+
+	tends_to(func(n: Nat) -> Real { x / (n + 1) }, 0)
+
+That is a number for each x. So whatever its body needs is an argument of it, as in func!3(x), also if x is a variable of a forall.
 
 An unknown one comes from a caller, and not every caller is verified. So what is assumed about it has to be in the clauses:
 
@@ -109,11 +114,37 @@ procedure_value :: proc(theorem: ^Theorem) -> (value: Value, why: string, ok: bo
 	case theorem.declaration == nil || !may_rely_on(theorem):      why = "it relies on what is being proved"
 	}
 	if why != "" do return
-	number := 0
-	for number < len(verifier.values) && verifier.values[number].theorem != theorem do number += 1
-	if number == len(verifier.values) do append(&verifier.values, Known_Procedure{theorem = theorem, type = value.type})
-	value.ast = int_const(i64(number + 1))
+	value.ast = number_of_procedure({theorem = theorem, type = value.type, name = theorem.name})
 	return value, "", true
+}
+
+number_of_procedure :: proc(one: Known_Procedure) -> Term {
+	number := 0
+	for number < len(verifier.values) && !is_same_procedure(verifier.values[number], one) do number += 1
+	if number == len(verifier.values) do append(&verifier.values, one)
+	return int_const(i64(number + 1))
+}
+
+is_same_procedure :: proc(a, b: Known_Procedure) -> bool {
+	return a.theorem == b.theorem && a.pred == b.pred && a.body == b.body && (a.body == nil || a.type == b.type && a.given == b.given && slice.equal(a.places, b.places))
+}
+
+// It always returns the same and has no effects. But in its own definition it isn't defined yet, also if only somebody else would call it there.
+pred_as_value :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok: bool) {
+	pred, why := node.meanings[0], ""
+	switch {
+	case len(node.meanings) > 1:                                             why = "there are several with this name"
+	case scope.pred != nil && slice.contains(pred.group[:], scope.pred):     why = "it is used in its own definition"
+	case pred.is_polymorphic:                                                why = "the types of its parameters depend on who calls it"
+	case pred.requires != nil:                                               why = "it has a requires"
+	case len(pred.columns) > 0:                                              why = "it is about the heap"
+	case len(pred.lengths) > 0:                                              why = "it gets a slice and calls itself"
+	}
+	if why != "" do return {}, clause_error(node, "'%s' can't be given away as a procedure, because %s", name_in_file(pred.name), why)
+	result := pred.result if pred.result.name != "" else {name = "bool"}
+	value.type = named_type(pred.place, {name = "proc", is_procedure = true, arguments = slice.concatenate([][]Type_Name{pred.types[:], {result}})}, allow_slice = true) or_return
+	value.ast = number_of_procedure({pred = pred, type = value.type, name = pred.name})
+	return value, true
 }
 
 // For the runs, where no other theorem is asked for. One that changes what it gets is an input too, if the clauses don't call it.
@@ -138,16 +169,96 @@ needs_pure_ones :: proc(theorem: ^Theorem) -> bool {
 	return calls_one(theorem)
 }
 
+// func(n: Nat) -> Real { ... }. With the same body and the same things around it, it is the same one.
+evaluate_function :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok: bool) {
+	if scope.pred != nil do for part in nodes_in(last(node)) do for member in scope.pred.group do if uses_pred(part, member) {
+		return {}, clause_error(node, "'%s' can't use itself inside of a func without a name", name_in_file(scope.pred.name))
+	}
+	types := make([]Type_Name, len(node.children))
+	for var, i in variables_of(node) do types[i] = var.type_name
+	types[len(types)-1] = node.type_name
+	value.type = named_type(node, {name = "proc", is_procedure = true, arguments = types}, allow_slice = true) or_return
+	given, consts, fits := any_arguments(value.type)
+	depth, first := len(scope.bound), len(verifier.applied)
+	for var, i in variables_of(node) do append(&scope.bound, Binding{name = var.text, value = given[i]})
+	known := scope.known
+	scope.known = also_known(scope, fits)
+	defer { scope.known = known; resize(&scope.bound, depth); resize(&verifier.applied, first) }
+	returned := evaluate_node(last(node), scope) or_return
+	returned = as_result(returned, &Pred{name = "func", place = node, result = node.type_name}, last(node)) or_return
+	if returned.type == nil || returned.kind == .Bool && value.type.element.kind != .Bool do return {}, clause_error(node, "this func doesn't return %s", text_of_type(value.type.element))
+
+	around := constants_around(returned.ast, consts)
+	from := slice.concatenate([][]Term{consts, around})
+	one := Known_Procedure{type = value.type, name = "func", given = len(consts), places = make([]Term, len(from))}
+	for term, i in from do one.places[i] = z3.mk_const(z3_context, symbol(fmt.tprintf("place!%d", i)), sort_in(term))
+	one.body = replaced(returned.ast, from, one.places)
+	for term in verifier.applied[first:] do append(&one.applied, replaced(term, from, one.places))
+	number := number_of_procedure(one)
+	value.ast = number if len(around) == 0 else apply(function_with_number(known_number(number) or_else 0, one), ..around)
+	return value, true
+}
+
+function_with_number :: proc(number: i64, one: Known_Procedure) -> ^z3.Func_Decl {
+	sorts := make([]^z3.Sort, len(one.places) - one.given)
+	for &sort, i in sorts do sort = sort_in(one.places[one.given + i])
+	return function(fmt.tprintf("func!%d", number), sorts, int_sort)
+}
+
+// All that a formula is about, and that isn't one of these. Also what is only inside of a quantifier
+constants_around :: proc(term: Term, but: []Term) -> []Term {
+	Search :: struct { found: [dynamic]Term, seen: map[Term]bool, but: []Term }
+	look :: proc(search: ^Search, term: Term) {
+		if search.seen[term] do return
+		search.seen[term] = true
+		if ast_kind(term) == .QUANTIFIER_AST do look(search, z3.get_quantifier_body(z3_context, term))
+		if !is_application(term) do return
+		if argument_count(term) == 0 && function_kind(function_of(term)) == z3.OP_UNINTERPRETED && !slice.contains(search.but, term) do append(&search.found, term)
+		for i in 0..<argument_count(term) do look(search, argument(term, i))
+	}
+	search := Search{but = but}
+	look(&search, term)
+	return search.found[:]
+}
+
+// One of each type, the constants in them, and what is known about these
+any_arguments :: proc(type: ^Type) -> (args: []Value, consts: []Term, fits: Term) {
+	args = make([]Value, type.length)
+	found: [dynamic]Term
+	fits = true_formula
+	for param, i in type.params[:type.length] {
+		args[i] = variable_value(param, fresh_constant("argument", sort_of(param)))
+		append(&found, args[i].ast)
+		fits = and(fits, fits_type(param, args[i].ast))
+		if param.kind != .Slice do continue
+		args[i].len = fresh_constant("length", int_sort)
+		append(&found, args[i].len)
+		fits = and(fits, is_length(args[i].len))
+	}
+	return args, found[:], fits
+}
+
 Known_Procedure :: struct {
-	theorem: ^Theorem,
+	theorem: ^Theorem, // or
+	pred: ^Pred, // or
+	body: Term, // of a func without a name. 'places' stand for its parameters in there, and then for what is around it
+	places: []Term,
+	given: int, // so many of them are parameters
+	applied: [dynamic]Term, // for the patterns
+	name: string,
 	type: ^Type,
 	returns: Term, // call!T(number, arguments...) is what the procedure returns
 }
 
-known_procedure :: proc(value: Value) -> ^Theorem {
+known_value :: proc(value: Value) -> ^Known_Procedure {
 	number := known_number(value.ast) or_else 0
-	return verifier.values[number - 1].theorem if 0 < number && number <= i64(len(verifier.values)) else nil
+	if number == 0 && value.ast != nil && is_application(value.ast) && argument_count(value.ast) > 0 do for &one, i in verifier.values {
+		if len(one.places) > one.given && function_of(value.ast) == function_with_number(i64(i + 1), one) do return &one
+	}
+	return &verifier.values[number - 1] if 0 < number && number <= i64(len(verifier.values)) else nil
 }
+
+known_procedure :: proc(value: Value) -> ^Theorem { known := known_value(value); return known.theorem if known != nil else nil }
 
 is_a_procedure :: proc(value: Value) -> Term { return not(equal(value.ast, int_const(0))) }
 
@@ -162,7 +273,7 @@ is_pure :: proc(value: Value) -> Term {
 		}
 		return false
 	}
-	if is_about_values(value.type) && is_known(value.ast) do return true_formula
+	if is_about_values(value.type) && is_known(value.ast) || known_value(value) != nil && known_value(value).body != nil do return true_formula
 	verifier.asks_if_pure = true
 	return apply(function("pure!", {int_sort}, bool_sort), value.ast)
 }
@@ -248,7 +359,7 @@ functions_in_clauses :: proc(scope: ^Scope, is_after, is_relied_on: bool) -> []V
 			if is_call(part) && part.text == "is_pure" && len(part.children) == 1 do append(&called, first(part))
 			if part.id == .Eq do for side, i in part.children {
 				known := evaluate_node(part.children[1 - i], scope) or_continue
-				if known.type != nil && known.kind == .Procedure && is_about_values(known.type) && known_procedure(known) != nil do append(&called, side)
+				if known.type != nil && known.kind == .Procedure && is_about_values(known.type) && known_value(known) != nil do append(&called, side)
 			}
 		}
 		for one in called {
@@ -360,34 +471,47 @@ facts_about_calls :: proc() -> []Term {
 	for &known, i in verifier.values do if slice.contains(verifier.called_types[:], known.type) {
 		defer append(&facts, known.returns)
 		if known.returns != nil do continue
-		args: [MAX_PARAMS]Value
+		given, consts, fits := any_arguments(known.type)
+		around := known.places[known.given:]
+		its := int_const(i64(i + 1)) if len(around) == 0 else apply(function_with_number(i64(i + 1), known), ..around)
+		called := apply(caller_of(known.type), ..slice.concatenate([][]Term{{its}, procedure_arguments(given)}))
+		fact := implies(fits, equal(called, apply_value({type = known.type, ast = its}, given).ast))
+		if all := slice.concatenate([][]Term{consts, around}); len(all) > 0 do fact = for_all(all, {pattern(called)}, fact)
+		if len(around) > 0 do fact = and(fact, for_all(around, {pattern(its)}, not(equal(its, int_const(0)))))
+		known.returns = fact
+	}
+	for type in verifier.called_types do if type.element.kind == .Int && type.element.range == .Nat {
 		consts: [dynamic]Term
-		fits := true_formula
-		for param, j in known.type.params[:known.type.length] {
-			args[j] = variable_value(param, fresh_constant("argument", sort_of(param)))
-			append(&consts, args[j].ast)
-			fits = and(fits, fits_type(param, args[j].ast))
-			if param.kind != .Slice do continue
-			args[j].len = fresh_constant("length", int_sort)
-			append(&consts, args[j].len)
-			fits = and(fits, is_length(args[j].len))
-		}
-		given := args[:known.type.length]
-		called := apply(caller_of(known.type), ..slice.concatenate([][]Term{{int_const(i64(i + 1))}, procedure_arguments(given)}))
-		fact := implies(fits, equal(called, apply_procedure(known.theorem, given, false, they_fit = true).ast))
-		known.returns = for_all(consts[:], {pattern(called)}, fact) if len(consts) > 0 else fact
+		for i in 0..<z3.get_domain_size(z3_context, caller_of(type)) do append(&consts, fresh_constant("argument", z3.get_domain(z3_context, caller_of(type), i)))
+		called := apply(caller_of(type), ..consts[:])
+		append(&facts, for_all(consts[:], {pattern(called)}, at_most(int_const(0), called)))
 	}
 	if verifier.asks_if_pure {
 		pure := function("pure!", {int_sort}, bool_sort)
 		append(&facts, apply(pure, int_const(0)))
-		for known, i in verifier.values do if is_about_values(known.type) do append(&facts, apply(pure, int_const(i64(i + 1))))
+		for known, i in verifier.values do if is_about_values(known.type) {
+			around := known.places[known.given:]
+			if len(around) == 0 do append(&facts, apply(pure, int_const(i64(i + 1))))
+			else {
+				says := apply(pure, apply(function_with_number(i64(i + 1), known), ..around))
+				append(&facts, for_all(around, {pattern(says)}, says))
+			}
+		}
 		for one in verifier.pure do append(&facts, apply(pure, one))
 	}
 	return facts[:]
 }
 
 apply_value :: proc(value: Value, args: []Value, closed := false) -> Value {
-	if theorem := known_procedure(value); theorem != nil do return apply_procedure(theorem, args, closed, they_fit = true)
+	if known := known_value(value); known != nil && known.pred != nil {
+		result, _ := evaluate_pred(make_node(.Func, known.pred.place.line, known.name), known.pred, args, &Scope{theorem = verifier.theorem, closed = closed})
+		return result
+	} else if known != nil && known.body != nil {
+		to := slice.concatenate([][]Term{procedure_arguments(args), make([]Term, argument_count(value.ast))})
+		for i in 0..<argument_count(value.ast) do to[known.given + i] = argument(value.ast, i)
+		for term in known.applied do append(&verifier.applied, replaced(term, known.places, to))
+		return with_type_of_result({type = value.type.element, ast = replaced(known.body, known.places, to)})
+	} else if known != nil do return apply_procedure(known.theorem, args, closed, they_fit = true)
 	if value.type.element == nil do return {}
 	result := Value{type = value.type.element}
 	if is_operation(value.ast, z3.OP_ITE) {
@@ -399,8 +523,12 @@ apply_value :: proc(value: Value, args: []Value, closed := false) -> Value {
 	result.ast = apply(caller_of(value.type), ..slice.concatenate([][]Term{{value.ast}, procedure_arguments(args)}))
 	append(&verifier.applied, result.ast)
 	verifier.comes_from_nowhere ||= has_floats(result.type)
-	return to_int(result) if result.kind == .Int else result
+	return with_type_of_result(result)
 }
+
+with_type_of_result :: proc(result: Value) -> Value { return as_exact(result) if has_no_limit(result.type) else to_int(result) if result.kind == .Int else result }
+
+has_no_limit :: proc(type: ^Type) -> bool { return type.kind == .Int && (type.range == .Zahl || type.range == .Nat) }
 
 evaluate_value_use :: proc(node: ^Ast_Node, given: []^Ast_Node, procedure: Value, scope: ^Scope) -> (value: Value, ok: bool) {
 	args: [dynamic]Value
@@ -411,10 +539,11 @@ evaluate_value_use :: proc(node: ^Ast_Node, given: []^Ast_Node, procedure: Value
 		matches := len(args) < procedure.length
 		if matches do value, matches = coerce(value, procedure.params[len(args)])
 		if !matches do return {}, clause_error(arg, "'%s' has other parameters", name)
-		append(&args, stored_int(value))
+		append(&args, value if is_exact(value) && has_no_limit(procedure.params[len(args)]) else stored_int(value))
 	}
 	if len(args) != procedure.length do return {}, clause_error(node, "'%s' needs %d parameters", name, procedure.length)
-	return apply_value(procedure, args[:], scope.closed), true
+	value = apply_value(procedure, args[:], scope.closed)
+	return value, value.type != nil
 }
 
 match_type :: proc(wanted: ^ast.Expr, type: ^Type, names: ^map[string]^Type) {
@@ -564,7 +693,8 @@ known_constant :: proc(theorem: ^Theorem, param: Param) -> Term {
 }
 
 // name :: proc{f, g}: the one whose parameters fit. If there is more than one then it can only be used if they have the same clauses.
-find_in_group :: proc(name: string, args: []Value) -> (found: ^Theorem) {
+// The rest of its parameters can have a default, if there is a call that can be completed.
+find_in_group :: proc(name: string, args: []Value, call: ^ast.Call_Expr = nil, places: []Maybe(Place) = nil) -> (found: ^Theorem) {
 	value := find_declaration(name)
 	if value == nil do return nil
 	group, is_group := value.derived_expr.(^ast.Proc_Group)
@@ -581,10 +711,12 @@ find_in_group :: proc(name: string, args: []Value) -> (found: ^Theorem) {
 			continue
 		}
 		instance, fits := instance_of(theorem, args)
-		fits &&= instance.supported && len(instance.params) == len(args)
+		fits &&= instance.supported && (len(instance.params) == len(args) || call != nil && len(instance.params) > len(args) && complete_args(call, theorem.lit.type) != nil)
 		if fits do for arg, i in args {
 			_, matches := coerce(arg, instance.params[i].type)
 			fits &&= matches
+			// What is behind a pointer stands for it here, so the types alone would allow a 10 for a ^int.
+			if call != nil && instance.params[i].name in theorem.can_be_nil do fits &&= places[i] != nil || arg.kind == .Pointer || arg.kind == .Nil
 		}
 		if !fits do continue
 		is_exact := instance == theorem

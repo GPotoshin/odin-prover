@@ -23,7 +23,7 @@ log_example :: proc(solver: ^z3.Solver, check: Check) {
 		for clause in clauses_of(verifier.theorem) do if clause.prop != nil && mentions(clause.prop, ghost) do return true
 		return false
 	}
-	for param in verifier.entry do if param.ghost_type == nil || is_about(param.name) do print_part(&parts, model, fmt.tprintf("%s = ", param.name), param.value)
+	for param in verifier.entry do if param.ghost_type == nil || is_about(param.name) do print_part(&parts, model, fmt.tprintf("%s = ", param.name), {type = type_nil} if param.is_nil != nil && value_in(model, param.is_nil) == true_formula else param.value)
 	for binding, i in check.env {
 		if i < len(verifier.entry) && binding.value.ast == verifier.entry[i].value.ast do continue
 		if binding.name[0] == '#' do continue
@@ -115,7 +115,7 @@ print_value :: proc(model: ^z3.Model, value: Value, depth := 0) {
 		text := strings.trim(string(z3.ast_to_string(z3_context, value_in(model, value.ast))), "|")
 		log("%s", text[max(strings.last_index_byte(text, '.'), 0):])
 	case .Procedure:
-		known := known_procedure({ast = value_in(model, value.ast)})
+		known := known_value({ast = value_in(model, value.ast)})
 		log("%s", "nil" if value_in(model, value.ast) == int_const(0) else name_in_file(known.name) if known != nil else "a procedure")
 	case .Unknown, .Map, .Type: log("...")
 	case .Int: print_number(model, value)

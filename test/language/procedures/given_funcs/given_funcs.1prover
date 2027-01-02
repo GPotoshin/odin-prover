@@ -1,0 +1,36 @@
+package given_funcs
+
+// A func or a pred of the clauses can be given away as a procedure.
+
+shift :: func(x: Real) -> Real { x + 1 }
+twice :: func(f: proc(x: Real) -> Real, x: Real) -> Real { f(f(x)) }
+
+double :: func(n: Zahl) -> Zahl { 2 * n }
+times :: func(f: proc(n: Zahl) -> Zahl, k: Nat, n: Zahl) -> Zahl { n if k == 0 else f(times(f, k - 1, n)) }
+
+is_even :: pred(n: Zahl) { n % 2 == 0 }
+count :: func(p: proc(n: Zahl) -> bool, n: Nat) -> Nat { 0 if n == 0 else count(p, n - 1) + (1 if p(n) else 0) }
+
+shifted_twice :: lemma(x: Real) {
+	ensures twice(shift, x) == x + 2
+}
+
+doubled_three_times :: lemma(n: Zahl) {
+	ensures times(double, 3, n) == 8 * n
+}
+
+two_even_numbers :: lemma() {
+	ensures count(is_even, 4) == 2
+}
+
+// An unknown one over exact numbers has no limits either.
+always_more :: lemma(f: proc(n: Zahl) -> Zahl, n: Zahl) {
+	requires is_pure(f)
+	requires forall k: Zahl :: f(k) == k + 1
+	ensures f(n) > n
+}
+
+never_negative :: lemma(f: proc(n: Nat) -> Nat) {
+	requires is_pure(f)
+	ensures f(3) >= 0
+}

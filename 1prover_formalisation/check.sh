@@ -29,7 +29,7 @@ check() {
 		failures=$((failures + 1))
 		return 0
 	fi
-	python3 - "$tmp/results" "$name" "$targets" <<'PY'
+	python3 - "$tmp/results" "$name" "$targets" <<'PY' || failures=$((failures + 1))
 import json, sys
 
 path, name, targets = sys.argv[1:]
@@ -57,7 +57,6 @@ if not report["proved"]:
     sys.exit(f"{name} did not prove")
 print(name, report["summary"])
 PY
-	if [ $? -ne 0 ]; then failures=$((failures + 1)); fi
 }
 
 dir=1prover_formalisation
@@ -66,7 +65,7 @@ more="minus end_of_digits end_of_float part_of_place is_built_in_call basic_name
 samples="number truth"
 witnesses="atoms_in is_atom_in without_atom contains linear_search gcd quotient_of"
 limits="power_modulo size_of_type time_for"
-names="without_file name_in_file index_byte last_index_byte"
+names="without_file name_in_file index_byte last_index_byte lookup_position"
 views="has_only_values is_union is_float is_just_a_name is_exact_type is_proved is_exact gives_int name_of_result is_proved_as_before number_of_named_results has_named_results"
 answers="after_answers"
 functions="exact_function_named is_exact_function"

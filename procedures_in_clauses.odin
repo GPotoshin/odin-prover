@@ -111,7 +111,9 @@ find_procedures_in_clauses :: proc(others: []^Theorem) -> []^Theorem {
 			if name, is_name := strip_parens(n.expr).derived_expr.(^ast.Ident); is_name do called[name] = true
 		case ^ast.Ident:
 			if labels[n] || parameters[n.name] do continue
-			if used := find_procedure(n.name); used != nil {
+			// What an imported package declares has its name in front, so a name without one is a local variable there.
+			is_local := strings.contains_rune(theorem.key, '.') && !strings.contains_rune(n.name, '.')
+			if used := find_procedure(n.name); used != nil && !is_local {
 				theorem.runs[used] = true
 				if !called[n] && n.name not_in locals && !gets_a_pointer(used.lit) do theorem.clauses_use[used] = true // it is a value here
 			}
@@ -225,7 +227,7 @@ check_procedures_in_clauses :: proc() {
 	takes_procedure :: proc(param: Param) -> bool { return param.type.kind == .Procedure }
 	for theorem in verifier.procs do if theorem.in_clauses {
 		switch {
-		case len(verifier.heap_columns) > 0: theorem.why_not = "a procedure in a clause cannot capture the heap"
+		case can_reach_nodes(theorem): theorem.why_not = "it can reach a node with the tag `verif:\"heap\"`"
 		case !theorem.supported:       theorem.why_not = "it isn't supported"
 		case theorem.spec.broken:      theorem.why_not = "some of its own clauses are broken"
 		case theorem.is_outdated:      theorem.why_not = "its code has changed since its clauses were written"
@@ -337,7 +339,7 @@ define_procedure :: proc(theorem: ^Theorem) {
 		args[i] = variable_value(param.type, fresh_constant(param.name, sort_of(param.type)))
 		if param.type.kind == .Slice do args[i].len = fresh_length(param.name)
 		guard = and(guard, is_valid(param.type, args[i]))
-		append(&start.env, Binding{name = param.name, value = args[i], is_of_caller = is_of_caller(theorem, i)})
+		append(&start.env, Binding{name = param.name, value = args[i], is_of_caller = is_of_caller(theorem, i), is_nil = false_formula if param.name in theorem.can_be_nil else nil})
 	}
 	verifier.entry = slice.clone(start.env[:])
 	append_named_results(&start, theorem)

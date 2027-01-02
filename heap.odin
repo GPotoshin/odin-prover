@@ -19,6 +19,41 @@ heap_pointer :: proc(t: ^Type) -> bool {
 	return t != nil && t.kind == .Pointer && len(t.record.heap_fields) != 0
 }
 
+leads_to_a_node :: proc(type: ^Type, outer: ^Enclosing_Type = nil) -> bool {
+	if type == nil do return false
+	for at := outer; at != nil; at = at.outer do if at.type == type do return false
+	here := Enclosing_Type{type, outer}
+	if heap_pointer(type) || leads_to_a_node(type.element, &here) || leads_to_a_node(type.key, &here) do return true
+	if type.record != nil do for field in type.record.fields do if leads_to_a_node(field.type, &here) do return true
+	for param in type.params do if leads_to_a_node(param, &here) do return true
+	return false
+}
+
+// A node comes in from outside, or it is made here. Everything else has nothing to do with the heap, whatever there is in its package.
+can_reach_nodes :: proc(theorem: ^Theorem) -> bool {
+	if len(verifier.heap_columns) == 0 do return false
+	can :: proc(theorem: ^Theorem) -> bool {
+		if len(theorem.changed_ghosts) > 0 || leads_to_a_node(theorem.result.type) do return true
+		for list in ([][]Param{theorem.params, theorem.results}) do for param in list do if leads_to_a_node(param.type) do return true
+		return false
+	}
+	for used in theorem.runs do if can(used) || len(used.variables) > 0 do return true
+	return can(theorem)
+}
+
+// Does a lemma look at the fields of a node, or does it have a pred that does?
+is_about_heap :: proc(lemma: ^Pred) -> bool {
+	for _, i in lemma.types do if is_into_heap(lemma, i) do return true
+	return false
+}
+
+// A lemma is proved for every heap, and used for the one that there is.
+heap_in :: proc(env: []Binding) -> []Binding {
+	columns: [dynamic]Binding
+	for c in verifier.heap_columns do if found := find_ghost(env, c.name); found != nil do append(&columns, found^)
+	return columns[:]
+}
+
 heap_column :: proc(r: ^Record, name: string) -> string {
 	return fmt.tprintf("#heap.%s.%s", r.name, name)
 }
@@ -31,9 +66,13 @@ register_heap :: proc(r: ^Record) -> bool {
 	for field in r.fields {
 		t := field.type
 		if t.kind == .Slice do t = t.element
-		if t.kind == .Pointer && t.record == r do continue
+		if t.kind == .Pointer && (t.record == r || t.record.is_heap && field.type.kind != .Slice) do continue
 		// A column can have all that leads to nothing else. In a slice there is only the node itself.
-		if field.type.kind == .Slice || has_inside(t, {.Pointer, .Slice, .Map, .Union, .Unknown, .Procedure}) do return false
+		if field.type.kind == .Slice || has_inside(t, {.Pointer, .Slice, .Map, .Union, .Unknown, .Procedure}) {
+			r.unsupported_field = field.name
+			r.unsupported_why = fmt.aprintf("in a struct with the tag `verif:\"heap\"` a pointer can only lead to a struct with this tag, and '%s' has none" if t.kind == .Pointer else "a struct with the tag `verif:\"heap\"` can't have a '%s' in it", t.record.name if t.kind == .Pointer else text_of_type(field.type))
+			return false
+		}
 	}
 	r.heap_fields = r.fields
 	r.fields = make([]Param, 1)
@@ -122,6 +161,7 @@ all_are_before :: proc(env: []Binding, record: ^Record, next: Term) -> Term {
 	for other in verifier.records_in_order do for field in other.heap_fields do if field.type.kind != .Slice && points_to(field.type, record) {
 		column, own := find_ghost(env, heap_column(other, field.name)), find_ghost(env, heap_column(other, NEXT))
 		if column == nil || own == nil do continue
+		if other != record do for binding in env do if binding.ghost_type == nil && binding.value.ast != nil do facts = and(facts, is_before(binding.value, other, own.value.ast))
 		all := column.value.ast
 		for is_operation(all, z3.OP_STORE) {
 			facts = and(facts, is_before({type = field.type, ast = argument(all, 2)}, record, next))
@@ -172,7 +212,7 @@ older_nodes_keep_their_sets :: proc(before, after: []Binding, record: ^Record, a
 		is_older := true_formula
 		for type, i in pred.param_types[:count] {
 			variables[i] = fresh_constant(pred.params[i], sort_of(type))
-			if has_inside(type, {.Pointer}) && !leads_only_to(type, record) do continue search
+			if has_inside(type, {.Pointer}) && !has_only_nodes(type) do continue search
 			is_older = and(is_older, is_before(variable_value(type, variables[i]), record, address))
 		}
 		old, new := slice.clone_to_dynamic(variables), slice.clone_to_dynamic(variables)
@@ -201,11 +241,11 @@ older_nodes_keep_their_sets :: proc(before, after: []Binding, record: ^Record, a
 	return facts
 }
 
-// Everything that is_before() looks at, and nothing that it leaves out
-leads_only_to :: proc(type: ^Type, record: ^Record) -> bool {
-	if heap_pointer(type) do return type.record == record
+// Everything that is_before() looks at, and nothing that it leaves out. A node of another kind doesn't matter: the pred only reads the columns of this one.
+has_only_nodes :: proc(type: ^Type) -> bool {
+	if heap_pointer(type) do return true
 	if type.kind != .Record && type.kind != .Pointer do return !has_inside(type, {.Pointer})
-	for field in type.record.fields do if has_inside(field.type, {.Pointer}) && !(heap_pointer(field.type) && field.type.record == record) do return false
+	for field in type.record.fields do if has_inside(field.type, {.Pointer}) && !heap_pointer(field.type) do return false
 	return true
 }
 

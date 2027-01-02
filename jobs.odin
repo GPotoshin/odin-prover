@@ -124,7 +124,7 @@ take_token :: proc(wait: bool) -> ^Tokens {
 	for {
 		if verifier != nil && verifier.is_small && try_token(&helper_tokens) do return &helper_tokens
 		if try_token(&tokens) do return &tokens
-		if verifier != nil && verifier.parent != 0 && is_orphan(verifier.parent) do end_now(1)
+		if is_orphan() do end_now(1)
 		if !wait || is_interrupted do return nil
 		wait_for(nil, 5 if verifier != nil && verifier.is_small else 200, &tokens)
 	}
@@ -137,11 +137,15 @@ fail_to_start :: proc(what: string) -> ! {
 
 MOST_SECONDS :: 600
 
+started_by: int // 0 if nobody waits for this process, or if it doesn't matter to it
+
 // A process whose output comes through a pipe. In the new one 'process' is 0 and the pipe is for writing.
 start_process :: proc() -> (process: Process, pipe: Pipe) {
 	from, to := make_pipe()
+	original := process_id()
 	process = copy_process()
 	if process == 0 {
+		started_by = original
 		close_pipe(from)
 		// Nested attempts and helpers must stay in the top-level job's
 		// group so that a deadline can close every inherited result pipe.
@@ -157,7 +161,6 @@ start_process :: proc() -> (process: Process, pipe: Pipe) {
 
 run_theorem_jobs :: proc(jobs: ^[dynamic]Theorem_Job, at_once: int, finished: proc(jobs: ^[dynamic]Theorem_Job, job: Theorem_Job)) {
 	running: [dynamic]Theorem_Job
-	parent := process_id()
 	next := 0
 	interrupted: time.Tick
 	defer show_progress(nil, 0)
@@ -173,7 +176,7 @@ run_theorem_jobs :: proc(jobs: ^[dynamic]Theorem_Job, at_once: int, finished: pr
 			next += 1
 			job.process, job.pipe = start_process()
 			if job.process == 0 {
-				prove_theorem(job, parent)
+				prove_theorem(job)
 				end_now()
 			}
 			append(&running, job)
@@ -198,17 +201,10 @@ run_theorem_jobs :: proc(jobs: ^[dynamic]Theorem_Job, at_once: int, finished: pr
 	for job in jobs[next:] do job.theorem.interrupted = true
 }
 
-prove_theorem :: proc(job: Theorem_Job, parent: int) {
+prove_theorem :: proc(job: Theorem_Job) {
 	log_entry = add_log_entry()
 	verifier = &job.owner.verifier
-	verifier.parent = parent
-	// A speculative example can still be compiling or running when a
-	// proof finishes or hits its budget. It holds a copy of the job pipe.
-	defer if child := verifier.runs_job.process; child != 0 {
-		stop_process(child)
-		close_pipe(verifier.runs_job.pipe)
-		end_of(child)
-	}
+	verifier.job_pipe = job.pipe
 	verifier.question = job.question
 	if job.seed != 0 do options.seed = job.seed
 	switched_off += job.switched_off
@@ -216,7 +212,7 @@ prove_theorem :: proc(job: Theorem_Job, parent: int) {
 	for part in job.unassumed do part^ = {type = .Ident, text = "true", pos = part.pos, line = part.line}
 	context.allocator = permanent_allocator
 	theorem := job.theorem
-	theorem.is_wrong = false // that was only the guess of a First_Try
+	theorem.is_wrong, theorem.budget_hit = false, false // an earlier job said that, and this one can still find a proof
 	if options.try {
 		token := take_token(true)
 		if token == nil do return

@@ -1,0 +1,24 @@
+package exact_elements
+
+changed_map :: lemma(m: map[Zahl]Real) {
+	ensures m[0 := 1][0] == 1
+}
+
+changed_list :: lemma(a: []Real, i: int, x: Real) {
+	requires 0 <= i && i < len(a)
+	ensures len(a[i := x]) == len(a)
+	ensures a[i := x][i] == x
+}
+
+others_stay :: lemma(a: []Real, i, j: int, x: Real) {
+	requires 0 <= i && i < len(a)
+	requires 0 <= j && j < len(a) && i != j
+	ensures a[i := x][j] == a[j]
+}
+
+half :: func(a: []Real) -> Real { a[0] / 2 if len(a) > 0 else 0 }
+
+two_halves :: lemma(a: []Real) {
+	requires len(a) > 0
+	ensures 2 * half(a) == a[0]
+}

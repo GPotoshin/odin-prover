@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:odin/ast"
 import "core:odin/tokenizer"
 import "core:slice"
 import "core:strings"
@@ -19,6 +20,7 @@ Hard_Parts :: struct {
 	hard_results, hard_facts, product_facts: [dynamic]Term,
 	converted: map[Term]Value,
 	unsigned_numbers: map[Term]Term,
+	runs_in_tables: map[Term][]Table_Run, // see element_in_table()
 	left_shifts: map[Term][2]Term, // value and distance before abstraction
 	remainder_divisors: map[Term]Term,
 	word_maxima: map[Term]u64, // unconditional bounds on unsigned bit patterns
@@ -196,6 +198,11 @@ count_bits :: proc(name: string, value: Value) -> (count: Value, ok: bool) {
 	case "count_ones":
 		result = known_bits(value.type, 0)
 		for i in 0..<size do result = z3.mk_bvadd(z3_context, result, resize_bits(z3.mk_extract(z3_context, u32(i), u32(i), value.ast), 1, size))
+	case "byte_swap":
+		for i := 0; i < size; i += 8 {
+			byte := z3.mk_extract(z3_context, u32(i + 7), u32(i), value.ast)
+			result = byte if i == 0 else z3.mk_concat(z3_context, result, byte)
+		}
 	case: return
 	}
 	return bits_value(value.type, result), true
@@ -341,7 +348,7 @@ Hidden_Pred :: struct {
 // must reach the caller even if the arguments there are all constants.
 hidden_pred :: proc(pred: ^Pred, params: []Binding, scope: ^Scope) -> (value: Value, ok: bool) {
 	about_products, about_numbers := has_forall_about_products(pred), is_question_about_numbers(pred, params)
-	if verifier.is_revealing || verifier.is_small || verifier.is_guarded || pred.is_constant do return {}, true
+	if verifier.is_revealing || verifier.is_small || verifier.is_guarded || pred.is_constant || pred.has_variables do return {}, true
 	if !about_products && !about_numbers && !is_simple(pred) do return {}, true
 	name := strings.builder_make()
 	fmt.sbprintf(&name, "%s!%d", pred.name, number_of(pred))
@@ -625,7 +632,7 @@ built_in_call :: proc(name: string, arguments: []Value) -> (value: Value, known,
 			if arguments[i + 1].kind != .Int || at < 0 || int(at) >= arguments[0].length do return
 		}
 		return chosen_elements(arguments[0], places), true, true
-	case "count_trailing_zeros", "count_leading_zeros", "count_ones":
+	case "count_trailing_zeros", "count_leading_zeros", "count_ones", "byte_swap":
 		if len(arguments) != 1 do return
 		value, ok = count_bits(name, arguments[0])
 		return value, true, ok
@@ -701,9 +708,28 @@ expand_quantifier :: proc(node, body: ^Ast_Node, scope: ^Scope, low, high: i64, 
 
 is_built_in_call :: proc(name: string) -> bool {
 	switch name {
-	case "min", "max", "clamp", "abs", "card", "swizzle", "count_trailing_zeros", "count_leading_zeros", "count_ones", "real", "imag", "conj", "complex": return true
+	case "min", "max", "clamp", "abs", "card", "swizzle", "count_trailing_zeros", "count_leading_zeros", "count_ones", "byte_swap", "real", "imag", "conj", "complex": return true
 	}
 	return basic_name(name) != .None
+}
+
+// intrinsics.count_ones or builtin.abs
+name_of_odin :: proc(e: ^ast.Expr) -> (name: string, is_own: bool) {
+	selector := e.derived_expr.(^ast.Selector_Expr) or_return
+	if outer := plain_name(selector.expr); outer != "intrinsics" && outer != "builtin" do return
+	return selector.field.name, is_built_in_call(selector.field.name)
+}
+
+// The same under another name, like most :: max or the math.abs of core:math. It is "" if it isn't one of them.
+built_in_behind :: proc(name: string) -> string {
+	name := name
+	for i in 0..<4 {
+		value := find_declaration(name)
+		if value == nil do return name if is_built_in_call(name) && (i == 0 || basic_name(name) == .None) else ""
+		if its, is_own := name_of_odin(strip_parens(value)); is_own do return its
+		name = plain_name(value)
+	}
+	return ""
 }
 
 bit_set_named :: proc(name: string) -> ^Type {

@@ -1,0 +1,46 @@
+package neighbours
+
+// What is said about neighbours is known for any two of them, if it goes on from one to the next: <=, <, >=, > and ==.
+
+up :: lemma(a: []int, l, u, p, q: int) {
+	requires 0 <= l && u <= len(a) && forall k in l..<u - 1 :: a[k] <= a[k + 1]
+	requires l <= p && p <= q && q < u
+	ensures a[p] <= a[q]
+}
+
+down_from_one :: lemma(a: []int, n, p, q: int) {
+	requires n <= len(a) && forall k in 1..<n :: a[k - 1] > a[k]
+	requires 0 <= p && p < q && q < n
+	ensures a[p] > a[q]
+}
+
+inclusive :: lemma(a: []int, n: int) {
+	requires 0 <= n && n < len(a) && forall k in 0..=n - 1 :: a[k + 1] >= a[k]
+	ensures a[0] <= a[n]
+}
+
+same :: lemma(a: []int, n: int) {
+	requires 0 <= n && n < len(a) && forall k in 1..=n :: a[k] == a[k - 1]
+	ensures a[0] == a[n]
+}
+
+sequence :: lemma(f: proc(n: Nat) -> Real, n, m: Nat) {
+	requires forall k: Nat :: f(k) <= f(k + 1)
+	requires n <= m
+	ensures f(n) <= f(m)
+}
+
+// Also where it is only an assumption inside of what has to be shown: on the left of ==>, and on both sides of ==.
+by_steps :: pred(a: []int, l, u: int) { l + 1 >= u || a[l] <= a[l + 1] && by_steps(a, l + 1, u) }
+by_neighbours :: pred(a: []int, l, u: int) { forall k in l..<u - 1 :: a[k] <= a[k + 1] }
+by_pairs :: pred(a: []int, l, u: int) { forall i in l..<u, j in i..<u :: a[i] <= a[j] }
+
+all_the_same :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l <= u && u <= len(a)
+	ensures by_steps(a, l, u) == by_neighbours(a, l, u) && by_neighbours(a, l, u) == by_pairs(a, l, u)
+}
+
+not_sorted :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l <= u && u <= len(a)
+	ensures (exists i in l..<u, j in i..<u :: a[i] > a[j]) ==> !by_neighbours(a, l, u)
+}

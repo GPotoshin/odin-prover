@@ -305,7 +305,8 @@ prove_checks :: proc(is_quick: bool, work: ^time.Duration) -> (proved: bool) {
 	if proved do stop_rival()
 	calls, candidates := len(verifier.theorem.calls), verifier.candidates
 	if len(reported) > 0 {
-		wait_for_rival(work^)
+		if verifier.takes_its_time do return false // nobody reads what it would say about that, and the runs belong to the original
+		if !is_disproved_by(verifier.runs) do wait_for_rival(work^)
 		if !is_quick && may_ask_for_ideas() && try_ideas(states, work) do return true
 		report_failures(states, reported[:], given_up, work)
 		given_up = 0
@@ -316,7 +317,7 @@ prove_checks :: proc(is_quick: bool, work: ^time.Duration) -> (proved: bool) {
 	if proved do find_endings(states, work)
 	for state, i in states do if is_needed := checks[i].candidate == 0 || verifier.candidates[checks[i].candidate].is_used || verifier.candidates[checks[i].candidate].is_measure; is_needed do use_lemmas_of(state)
 	if proved do prove_finite(work)
-	if proved && !clauses_are_defined(states, work) do return false
+	if (proved || !is_quick) && !clauses_are_defined(states, work, !proved) do return false
 	if proved && verifier.asks_about_nan && verifier.theorem.has_floats {
 		tell(.Not_Proved, line_of(verifier.theorem), verifier.theorem.name, "it asks about NaN or infinity. With numbers that isn't known, and with the bits it isn't proved")
 		return false
@@ -373,7 +374,7 @@ log_open_checks :: proc(states: []Check_State) {
 			continue
 		}
 		append(&told, check)
-		tell(.Stopped, check.line, verifier.theorem.name, "this is still open: maybe %s", failure_of(check.goal)).goal = check.goal
+		tell(.Stopped, check.line, verifier.theorem.name, "neither proved nor refuted so far: %s", success_of(check.goal)).goal = check.goal
 		log_what_is_shared(check)
 	}
 	if more > 0 do detail("and %d more like that", more)

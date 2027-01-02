@@ -1,0 +1,21 @@
+package keys_in_preds
+
+// No code here has a map, but the clauses ask for keys.
+
+is_empty :: pred(m: map[int]int) { forall k: int :: k not_in m }
+
+all_positive :: pred(m: map[int]int) { forall k: int :: k in m ==> m[k] > 0 }
+
+nothing_is_positive :: lemma(m: map[int]int) {
+	requires is_empty(m)
+	ensures all_positive(m)
+}
+
+one_more :: lemma(m: map[int]int, k, x: int) {
+	requires all_positive(m) && x > 0
+	ensures all_positive(m[k := x])
+}
+
+by_name :: lemma(m: map[string]int) {
+	ensures "x" in m["x" := 1]
+}

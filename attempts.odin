@@ -29,6 +29,7 @@ Attempt :: struct {
 	least: f32,
 	most: u32, // milliseconds in all
 	world: int, // what it assumes about the loops, see proofs.odin
+	again: int, // how often Z3 has given up before, see ask_again()
 
 	state: enum u8 {Waiting, Running, Paused},
 	spent, until, began_at: u32, // milliseconds. If it isn't paused then the ones that it had are gone, but it isn't worth it to try it with fewer
@@ -113,8 +114,12 @@ Check_State :: struct {
 }
 
 has_unused_axioms :: proc() -> bool {
-	return !verifier.theorem.in_clauses && !verifier.theorem.is_about_axioms && len(verifier.theorem.relies_on) < len(verifier.axioms)
+	if !verifier.theorem.in_clauses && !verifier.theorem.is_about_axioms do for axiom in verifier.axioms do if !is_about_procedures(axiom) && !slice.contains(verifier.theorem.relies_on[:], axiom) do return true
+	return false
 }
+
+// Nobody can guess for which procedure it is needed. So such an axiom is only known to who uses it.
+is_about_procedures :: proc(axiom: ^Pred) -> bool { for type in axiom.types do if type.is_procedure do return true; return false }
 
 take_answers :: proc(q: ^Queue, attempt: ^Attempt) {
 	for position, i in attempt.checks {
@@ -158,6 +163,7 @@ take_answers :: proc(q: ^Queue, attempt: ^Attempt) {
 		case UNKNOWN: state.flags += {.Too_Slow}
 		}
 		state.failed += {attempt.strategy}
+		if received.kind == GAVE_UP do ask_again(q, attempt, position)
 		if !attempt.is_first do didnt_work(q, attempt, position)
 		else if q.effort == .As_Before do give_up_if_hopeless(q, position)
 		else do add_others(q, position)

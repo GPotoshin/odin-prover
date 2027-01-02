@@ -20,11 +20,11 @@ Every source file begins with a comment about its idea. So this only says in whi
 | Read | `main` `flags` `packages` `source_files` `proof_files` `clause_parser` `syntax_tree` | Odin's own parser reads the code, `clause_parser` the clauses |
 | Collect | `collect` `names` | Each procedure and lemma with clauses becomes a `Theorem`. Names get their package in front of them |
 | Execute | `theorems` `statements` `expressions` `calls` `loops` `endings` `ghosts` `places` `modifies` `defined` `goals` | The body runs once on unknown values. What has to be true becomes a `Check`: `path ==> condition` |
-| Meaning | `clauses` `definitions` `formulas` `induction` `procedures_in_clauses` `schemas` | What a clause and a pred say, as a formula for Z3 |
-| Values | `types` `values` `numbers` `bits` `reals` `ieee` `finite` `strings` `unions` `maps` `lists` `subslices` `heap` `procedure_values` | What an Odin value is for Z3 |
-| Ask | `jobs` `proofs` `queue` `attempts` `choices` `solver` | One process for each theorem, one for each attempt. All attempts are in one queue, there are no stages |
+| Meaning | `clauses` `definitions` `counting_preds` `generics` `formulas` `induction` `procedures_in_clauses` `schemas` | What a clause and a pred say, as a formula for Z3 |
+| Values | `types` `values` `numbers` `bits` `reals` `ieee` `finite` `matrices` `bytes_of_values` `strings` `unions` `maps` `lists` `subslices` `slices_in_structs` `heap` `package_variables` `procedure_values` | What an Odin value is for Z3 |
+| Ask | `jobs` `proofs` `queue` `attempts` `choices` `solver` `processes_unix` `processes_windows` | One process for each theorem, one for each attempt. All attempts are in one queue, there are no stages |
 | Make it easier | `products` `quantifiers` `instances` `witnesses` `frames` `bounds` `word_order` `known_calls` `built_in_facts` | A question is changed into one that Z3 is better at |
-| Find what is missing | `guesses` `guesses_from_clauses` `equations` `ideas` `automatic_lemmas` `discovery` `rewriting` | Invariants and lemmas that nobody has written. A proof decides if they are used |
+| Find what is missing | `guesses` `guesses_from_clauses` `equations` `ideas` `unsaid` `automatic_lemmas` `discovery` `rewriting` | Invariants and lemmas that nobody has written. A proof decides if they are used |
 | Say why not | `runs` `samples` `code_of_clauses` `libraries` `running/support` `small_world` `counterexamples` `explain` `compiler` | The code is compiled with its clauses and runs with thousands of inputs |
 | Tell | `messages` `log` `tree_printer` `results` `report` `events` `tools` | A goal and a message are records. The text and the JSON are both written from them |
 | Keep | `cache` `memory` `questions` `knowledge` | What has worked, for the next time |
@@ -99,6 +99,18 @@ odin build . -debug -extra-linker-flags:"-lc++" -out:/tmp/1prover-debug && codes
 - What is assumed when a procedure begins has to be in its clauses, or in the conditions of the result (`assumed` in `Progress`). Callers without clauses exist, and nobody checks them. Five false proofs about callbacks came from that.
 - A run also looks at the clauses. If one of them calls a procedure that changes something then the run isn't what Odin does, see `needs_pure_ones`.
 - Nothing but the report may write to stdout with `-json`. Z3 does that by itself after an error, so it has a handler in `start_z3`.
+- Who has a sentinel has to say that it is there: `t.sentinel != nil`. Otherwise it could be `nil`, and nobody knows what `nil` has in its fields.
+- A pred with `u - 1` or `l + 1` in it calculates with `int`. If a contract allows `l = max(int)` then that overflows, and the pred isn't what it looks like. Give every parameter both bounds, like `0 <= l && l <= len(a)`.
+- `is_permutation(old(a), a)` says nothing about a part of `a`. `is_permutation(old(a[l:u]), a[l:u])` does, and so does the first one together with `modifies a[l:u]`.
+- `ensures result == f(x)` on `f` itself only says that it returns what it returns. There is a note about it.
+- A pointer parameter that the code compares with `nil`, or gives on to somebody who does, can be `nil`. For all others the callers have to show that they aren't, like an unwritten `requires p != nil`.
+- `forall m: ^Node :: m.key == 0` also speaks about `nil`, and nobody knows a field of that. Write `m != nil ==> ...`. `m.key == old(m.key)` is fine as it is.
+- What a recursive pred says about its first node is guessed for all nodes that it visits, if a proof about the heap fails. That only happens if no lemma has `visits` of this pred in it, so write all that is needed or nothing.
+- A recursive procedure that changes nodes has to say which ones stay as they were, with `visits(p(x), m)`. Otherwise its callers know nothing about the rest of the heap.
+- Before a proof with many steps: does the claim hold at this line? A tree in the middle of a repair isn't a tree, and 1prover only says that it finds no proof.
+- A false lemma is also tried by the proofs below it, and can take their time. Repair the first message first.
+- `decreases x.key - min(int)` overflows, and isn't proved. `Zahl(x.key) - min(int)` doesn't.
+- Z3 can give up although there is a proof, and with other random numbers it finds it. 1prover asks again at the end. Something that is only proved then is fragile, and `-repeat:5` shows that.
 - Whoever saves a struct to put it back later needs `own_storage` from `arena`: a copied struct in Odin shares its arrays and maps.
 
 ## Clauses that are worth something

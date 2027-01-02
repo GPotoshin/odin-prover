@@ -4,6 +4,22 @@ import "core:odin/ast"
 import "core:slice"
 import "core:strings"
 
+// An axiom of the built-in ones is only there if a 'use' has its name, and then it belongs to what that proof relies on.
+has_use :: proc(axiom: ^Pred, definitions: ^Definitions, theorems: []^Theorem) -> bool {
+	for list in ([3][]^Pred{definitions.preds[:], definitions.axioms[:], definitions.lemmas[:]}) do for own in list do if without_file(own.name) == axiom.name do return false
+	is_named :: proc(clauses: []Clause, name: string) -> bool {
+		for clause in clauses do if clause.type == .Use do for node in nodes_in(clause.prop) do if node.type == .Func && node.text == name do return true
+		return false
+	}
+	for lemma in definitions.lemmas do if is_named(lemma.hints[:], axiom.name) do return true
+	for theorem in theorems {
+		if is_named(theorem.spec.clauses[:], axiom.name) do return true
+		for _, loop in theorem.loops do if is_named(loop.clauses[:], axiom.name) do return true
+		for ghost in theorem.ghosts do if is_named(ghost.clauses[:], axiom.name) do return true
+	}
+	return false
+}
+
 collect_theorems :: proc(pkg: ^Package) -> bool {
 	all_procs, procs: [dynamic]^Theorem
 	others: [dynamic]^Theorem
@@ -33,7 +49,8 @@ collect_theorems :: proc(pkg: ^Package) -> bool {
 	}
 	known: Spec
 	parse_clauses(&known, built_ins.header, built_ins.header_line)
-	for list in ([2][]^Pred{known.preds[:], known.groups[:]}) do for pred in list do pred.is_built_in = true
+	for list in ([3][]^Pred{known.preds[:], known.groups[:], known.axioms[:]}) do for pred in list do pred.is_built_in = true
+	#reverse for axiom, i in known.axioms do if !has_use(axiom, &definitions, all_procs[:]) do ordered_remove(&known.axioms, i)
 	for type in known.types do append(&verifier.file.decls, type.in_odin)
 	add_definitions(&definitions, known.definitions)
 	verifier.definitions = definitions
@@ -78,16 +95,16 @@ collect_theorems :: proc(pkg: ^Package) -> bool {
 	lemmas: [dynamic]^Theorem
 	for lemma in definitions.lemmas do append(&lemmas, new_theorem(lemma))
 	axioms: ^Theorem
-	if last := len(definitions.axioms) - 1; last >= 0 {
-		axioms = new_theorem(new_clone(Pred{name = AXIOMS, place = definitions.axioms[last].place, text = AXIOMS}))
-		axioms.is_about_axioms = true
-	}
+	for axiom in definitions.axioms do if !axiom.is_built_in do axioms = new_theorem(new_clone(Pred{name = AXIOMS, place = axiom.place, text = AXIOMS}))
+	if axioms != nil do axioms.is_about_axioms = true
 	verifier^ = Verifier{path = pkg.path, key = pkg.key, file = verifier.file, sources = verifier.sources, procs = procs[:], lemma_theorems = lemmas[:], definitions = definitions}
 	complete_calls()
 	pass_package_variables(slice.concatenate([][]^Theorem{procs[:], others[:]}))
 	for list in ([3][]^Pred{verifier.preds[:], verifier.axioms[:], verifier.lemmas[:]}) do for pred in list do narrow_meanings(pred)
+	for pred in verifier.preds do read_as_forall(pred)
 	for pred in verifier.preds do guess_decreases(pred)
 	find_called_in_preds()
+	add_visits(verifier.preds[:])
 	find_groups(verifier.preds[:])
 	find_procedures_in_clauses(others[:])
 	sort_lemmas()
@@ -220,7 +237,10 @@ collect_package :: proc(pkg: ^Package, all_procs: ^[dynamic]^Theorem, definition
 		add_definitions(definitions, spec.definitions)
 		if spec.broken do statistics.broken += 1
 		else if len(spec.clauses) > 0 {
-			tell(.Not_Verified, comments.list[0].pos.line, "", "these clauses belong to nothing. A @Verif comment has to be right above a procedure or a loop, without an empty line")
+			around := ""
+			for value_decl in value_decls() do for value, i in value_decl.values do if lit, is_proc := value.derived_expr.(^ast.Proc_Lit); is_proc && lit.pos.offset < comments.pos.offset && comments.pos.offset < lit.end.offset do around = plain_name(value_decl.names[i])
+			if around != "" do tell(.Not_Verified, comments.list[0].pos.line, "", "these clauses are in '%s', and nobody looks into it, because it has no clauses of its own. Something like '// @Verif ensures true' above it is enough", name_in_file(around))
+			else do tell(.Not_Verified, comments.list[0].pos.line, "", "these clauses belong to nothing. A @Verif comment has to be right above a procedure or a loop, without an empty line")
 			statistics.broken += 1
 		}
 	}

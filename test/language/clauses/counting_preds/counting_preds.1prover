@@ -1,0 +1,49 @@
+package counting_preds
+
+// A pred that only counts up or down is read as a forall, so nobody needs an induction for it.
+
+up :: pred(a: []int, l, u: int) { l + 1 >= u || (a[l] <= a[l + 1] && up(a, l + 1, u)) }
+up_2 :: pred(a: []int, l, u: int) { true if l > u - 2 else a[l] <= a[l + 1] && up_2(a, l + 1, u) }
+up_3 :: pred(a: []int, l, u: int) { l < u - 1 ==> up_3(a, l + 1, u) && a[l] <= a[l + 1] }
+down :: pred(a: []int, l, u: int) { l + 1 >= u || (down(a, l, u - 1) && forall p in l..<u :: a[p] <= a[u - 1]) }
+positive :: pred(a: []int, n: Nat) { n == 0 || a[n - 1] > 0 && positive(a, n - 1) }
+positive_2 :: pred(a: []int, n: Nat) { positive_2(a, n - 1) && a[n - 1] > 0 if n > 0 else true }
+
+up_says :: lemma(a: []int, l, u, k: int) {
+	requires up(a, l, u) && 0 <= l && 0 <= u && u <= len(a) && l <= k && k < u - 1
+	ensures a[k] <= a[k + 1]
+}
+
+says_up :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && u <= len(a) && forall k in l..<u - 1 :: a[k] <= a[k + 1]
+	ensures up(a, l, u)
+}
+
+same_1 :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l <= len(a) && 0 <= u && u <= len(a)
+	ensures up(a, l, u) == up_2(a, l, u)
+}
+
+same_2 :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l <= len(a) && 0 <= u && u <= len(a)
+	ensures up(a, l, u) == up_3(a, l, u)
+}
+
+pos_says :: lemma(a: []int, n: Nat, k: Nat) {
+	requires positive(a, n) && k < n
+	ensures a[k] > 0
+}
+
+pos_same :: lemma(a: []int, n: Nat) {
+	ensures positive(a, n) == positive_2(a, n)
+}
+
+steps :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l + 1 < u && u <= len(a) && l < len(a)
+	ensures up(a, l, u) == (a[l] <= a[l + 1] && up(a, l + 1, u))
+}
+
+steps_down :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l + 1 < u && u <= len(a) && l < len(a)
+	ensures down(a, l, u) == ((forall p in l..<u :: a[p] <= a[u - 1]) && down(a, l, u - 1))
+}

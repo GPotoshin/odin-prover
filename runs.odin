@@ -43,8 +43,8 @@ Edit :: struct {
 
 Code_Name :: struct {
 	name, code: string,
-	is_exact, is_real, is_element: bool,
-	type: string, // as the clauses write it, or nothing
+	is_exact, is_element: bool,
+	type: Type_Name, // as the clauses write it, or nothing
 }
 
 Generator :: struct {
@@ -52,6 +52,7 @@ Generator :: struct {
 	edits: [dynamic]Edit,
 	theorem: ^Theorem,
 	env: [dynamic]Code_Name,
+	texts: [dynamic]string, // in the clauses, as candidates for an input
 	b: ^strings.Builder,
 	unique: int,
 	in_ensures, in_body, in_requires, in_check: bool,
@@ -119,7 +120,7 @@ write_preds :: proc(g: ^Generator) {
 			type := pred.types[i]
 			// A recursive pred gets a map if it doesn't need the length, see definitions.odin.
 			append(&params, fmt.aprintf("ff_p_%s: %s", name, fmt.tprintf("$ff_T%d", i) if type.name == "" && !type.is_procedure || type.is_map || type.is_elements && !gives_element(pred, i) else code_of_type_name(type, &poly)))
-			append(&g.env, Code_Name{name = name, code = fmt.aprintf("ff_p_%s", name), is_exact = is_exact_type(type), is_real = is_real_type(type), type = type.name if is_just_a_name(type) else ""})
+			append(&g.env, Code_Name{name = name, code = fmt.aprintf("ff_p_%s", name), is_exact = is_exact_type(type), type = type})
 		}
 		name, _ := name_of_pred(g, pred)
 		result := result_of(pred)
@@ -194,7 +195,7 @@ code_of_check :: proc(g: ^Generator, clause: ^Ast_Node, line: int, goal: Goal, r
 		if node.text == "at" do types[last(node)] = true // a label
 		else if is_name_of_type(node.text) do for child in node.children do types[child] = true
 	}
-	if !by_caller do for node in nodes_in(clause) do if node.type == .Ident && node.id == .None && !types[node] {
+	if !by_caller do for node in nodes_in(clause) do if node.type == .Ident && node.id == .None && len(node.meanings) == 0 && !types[node] {
 		if is_name_of_type(node.text) || node.text in g.theorem.type_names || node.text == "Zahl" || node.text == "Nat" || node.text == "nil" || node.text == "true" || node.text == "false" || find_code_name(g, node.text) != nil || find_declaration(node.text) != nil || is_bound_in(clause, node.text) do continue
 		is_param := false
 		for param in g.theorem.params do is_param ||= param.name == node.text
@@ -562,7 +563,7 @@ write_procedure :: proc(g: ^Generator, theorem: ^Theorem, lit: ^ast.Proc_Lit, va
 			i += 1
 		}
 	}
-	for ghost in verifier.ghosts do append(&g.env, Code_Name{name = ghost.name, code = ghost.name, is_exact = is_exact_type(ghost.type)})
+	for ghost in verifier.ghosts do append(&g.env, Code_Name{name = ghost.name, code = ghost.name, is_exact = is_exact_type(ghost.type), type = ghost.type})
 	in_procedure := len(g.env)
 
 	whole := add_piece(g, {kind = .Code, line = line_of(theorem), what = theorem.name, theorem = theorem})
@@ -756,7 +757,7 @@ write_test :: proc(g: ^Generator, theorem: ^Theorem, written: ^ast.Proc_Lit, val
 				#partial switch _ in pointer.elem.derived_expr {
 				case ^ast.Dynamic_Array_Type, ^ast.Map_Type: is_container = true
 				}
-				if is_container || theorem.changed[name] do say(g, "if %s == nil do return false", name) // a variable of the caller
+				if is_container || theorem.changed[name] && !theorem.can_be_nil[name] do say(g, "if %s == nil do return false", name) // a variable of the caller
 				if is_container do append(&g.env, Code_Name{name = name, code = fmt.aprintf("%s^", name)})
 			}
 		}
@@ -770,7 +771,7 @@ write_test :: proc(g: ^Generator, theorem: ^Theorem, written: ^ast.Proc_Lit, val
 				ok &&= make_param(g, name, text, false, 0)
 				if is_about_naturals(type) do say(g, "ff_make_natural(&%s)", name)
 			}
-			append(&g.env, Code_Name{name = name, code = name, is_exact = is_exact_type(type), is_real = is_real_type(type), type = type.name if is_just_a_name(type) else ""})
+			append(&g.env, Code_Name{name = name, code = name, is_exact = is_exact_type(type), type = type})
 			append(&names, name)
 			append(&quoted_names, fmt.aprintf("%q", name))
 		}
@@ -796,7 +797,7 @@ write_test :: proc(g: ^Generator, theorem: ^Theorem, written: ^ast.Proc_Lit, val
 			append(&names, ghost.name)
 			append(&quoted_names, fmt.aprintf("%q", ghost.name))
 		}
-		append(&g.env, Code_Name{name = ghost.name, code = ghost.name, is_exact = is_exact_type(ghost.type)})
+		append(&g.env, Code_Name{name = ghost.name, code = ghost.name, is_exact = is_exact_type(ghost.type), type = ghost.type})
 	}
 	say(g, "ff.quiet, ff.is_lost = 1, false")
 	write_fits(g, theorem, names[:])

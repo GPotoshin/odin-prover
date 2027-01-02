@@ -11,11 +11,10 @@ The first one proves every file alone and then all together, without the cache. 
 check even after one has failed, and ends with `N of 16 checks failed`, so one broken contract no
 longer hides the state of the rest.
 
-**76 contracts: 73 proved, 2 trusted, 1 not verified.** Two of the proved ones (`time_of`,
-`is_provable`) hold only if no float is NaN or infinite, and `index_byte` and `last_index_byte` stay
-trusted because their bodies are SIMD. The unproved one is `limits_of`, and it is the first entry
-under "What is in the way": the code gained a read of a global, which the verifier cannot follow.
-Coverage counts 61 of the 2,020 procedures in the source.
+**77 contracts: 75 proved, 2 trusted.** Two of the proved ones (`time_of`, `is_provable`) hold only
+if no float is NaN or infinite, and `index_byte` and `last_index_byte` stay trusted because their
+bodies are SIMD.
+Coverage counts 62 of the 2,106 procedures in the source.
 
 | File | What it's about |
 |---|---|
@@ -40,65 +39,19 @@ Coverage counts 61 of the 2,020 procedures in the source.
 
 `min(i128)` and `max(i128)` are the ends of an interval that has none, and ordinary numbers too. So `minus` needs five clauses. Everybody who uses it is fine with a wider interval, so nothing false follows from it.
 
-## A bug in 1prover, found here
-
-**A `lemma` written after a contract is dropped without a word.** The file below proves
-`is_same_clause` and never attempts the two lemmas, not even to refute them; the same two lemmas
-above the contract both prove.
-
-```odin
-package main
-
-@(verify = "../goals.odin")
-is_same_clause :: contract { ensures result == ... }
-
-twice :: lemma(x: int) { ensures double(x) == 2 * x }        // never attempted
-kind_reflexive :: lemma(a: Goal) { ensures is_same_clause(a, a) }  // never attempted
-```
-
-`-log-clauses` does not print them either, so nothing is wrong — the clauses were never read. Given
-that a lemma about a procedure is the natural thing to write next to its contract, this costs
-whoever writes the second one an hour of doubt. The lemmas in `checks/goals.1prover` are above the
-contracts for that reason, and the file says so.
+- **A lemma after a contract was dropped without a word.** Now every lemma counts, wherever it stands.
+- **A name that was forgotten.** `is_built_in_call` got `byte_swap`, and its contract here said at once that it is a new one.
 
 ## What is in the way
 
-**A global cannot be read** — `'verifier', which isn't a parameter or a local variable, isn't supported`. This is what broke `limits_of`: its `.Length` case returns
-`{0, SMALL_LENGTH if verifier.is_small else MOST_ELEMENTS}`, and `verifier` is a `^Verifier` at file
-scope. The same read through a parameter is fine — a `^V` whose `V` holds a map and a slice of
-pointers proves, as long as only `v.is_small` is read — so the way out is to pass `is_small` in,
-not to widen the clause language.
-
-A global *constant* is fine, including a constant array: `KIND_NAMES[kind]` is readable in a clause,
-which is what `checks/messages` uses. Only the variable is out of reach.
-
-**A slice of records is refused whole, if any field of the element is not clause-able.** This is
-what stops `lookup_position(env: []Binding, name: string)`, the reverse search that decides which
-binding a name means:
-
-```
-a clause can't use 'Binding', because the type of its field 'value' can't be in a struct:
-'Value' has the field 'type', which is 'Type' has the field 'params', which is a slice
-```
-
-The same record is fine by value or through a pointer: `one(b: B)` proves with a `map[int]int` in
-`B`, and `read_small(v: ^V)` above proves with a map and a slice. Only `[]B` is refused, with
-
-```
-'B', because its field 'other' is of a type that a clause can't hold, and only numbers, enums,
-pointers, strings and slices of those can be in one, isn't supported
-```
-
-The search reads `env[i].name`, which is a `string`, so a check that looked at the fields actually
-used, instead of every field of the element type, would let this one through.
+What isn't any more: `limits_of` reads the package variable `verifier`, and `lookup_position` searches in
+a slice of records with pointers in them. Both are proved about the real source since 1 January 2027.
 
 Nearly every other procedure has a `^Type`, a `^State` or a `^Theorem`. They can be read, as long as only fields with simple types are used, and not changed.
 
 | Procedure | What 1prover says |
 |---|---|
-| `limits_of` | `'verifier', which isn't a parameter or a local variable, isn't supported` |
-| `lookup_position` | a slice of `Binding`, and `Binding` leads to a slice — see above |
-| `is_polymorphic` | a field of `Type_Name` leads to a slice of the same type |
+| `is_polymorphic` | `a loop over this isn't supported`: a field of `Type_Name` is a slice of the same type |
 | `line_of`, `quick_job` | `Theorem` has an owner, and that has an arena |
 | `answers_of` | a loop over `LIMITS`, an array of the package |
 | `same_or_not` | the type `tokenizer.Token_Kind` |

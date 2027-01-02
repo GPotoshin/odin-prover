@@ -52,6 +52,37 @@ find_names :: proc(definitions: ^Definitions) {
 			}
 		}
 	}
+	use_first_names()
+}
+
+// size :: length, and length is a procedure of this package: whoever says size means length.
+use_first_names :: proc() {
+	for changed := true; changed; {
+		changed = false
+		for value_decl in value_decls() {
+			if value_decl.is_mutable || len(value_decl.names) != 1 || len(value_decl.values) != 1 || value_decl.type != nil do continue
+			name, first := plain_name(value_decl.names[0]), plain_name(value_decl.values[0])
+			if name == "" || first == "" || name == first do continue
+			text_of :: proc(source: ^Source_File, name: string) -> string { text, is_known := source.names[name]; return text if is_known else name }
+			own := source_of(value_decl.pos.line)
+			first_text, second_text, is_one := text_of(own, first), text_of(own, name), false
+			for other in value_decls() do if source := source_of(other.pos.line); source.owner == own.owner && len(other.values) == len(other.names) do for declared, i in other.names {
+				_, is_proc := other.values[i].derived_expr.(^ast.Proc_Lit)
+				is_one ||= is_proc && text_of(source, plain_name(declared)) == first_text
+			}
+			if !is_one do continue
+			for &source in verifier.sources {
+				for _, &text in source.names do if text == second_text do text = first_text
+				if source.owner == own.owner && name not_in source.names do source.names[name] = first_text
+			}
+			for declaration, i in verifier.file.decls do if declaration.derived_stmt == value_decl.derived_stmt {
+				ordered_remove(&verifier.file.decls, i)
+				break
+			}
+			changed = true
+			break
+		}
+	}
 }
 
 name_in_file :: proc(name: string) -> string { return without_file(name[strings.last_index_byte(name, '.')+1:]) }
@@ -66,7 +97,22 @@ find_meanings :: proc(node: ^Ast_Node) {
 	meanings: [dynamic]^Pred
 	for pred in all_with_name(node.text, here) do if len(pred.params) - len(pred.lengths) - len(pred.columns) == len(node.children) && (node.type == .Func || pred.is_constant) do append(&meanings, pred)
 	if node.type == .Ident && len(meanings) > 0 do node.type = .Func
+	if node.type == .Ident do for pred in all_with_name(node.text, here) do append(&meanings, pred) // twice(shift, x), if it is no variable
 	node.meanings = meanings[:]
+	if len(meanings) > 0 || node.type != .Func do return
+	// at_least(a, 3) with a 'from: int = 0' behind it
+	for pred in all_with_name(node.text, here) {
+		count := len(pred.params) - len(pred.lengths) - len(pred.columns)
+		if len(node.children) < count && len(node.children) in pred.defaults do append(&meanings, pred)
+	}
+	if len(meanings) != 1 do return
+	pred := meanings[0]
+	for i in len(node.children)..<len(pred.params) - len(pred.lengths) - len(pred.columns) {
+		value, locals := copy_of_tree(pred.defaults[i]), Local_Names{}
+		rename_node(value, source_of(pred.place.line), &locals)
+		append(&node.children, value)
+	}
+	node.meanings = slice.clone(meanings[:])
 }
 
 all_with_name :: proc(name: string, here: ^Source_File, depth := 0) -> []^Pred {
@@ -292,24 +338,49 @@ rename_node :: proc(node: ^Ast_Node, source: ^Source_File, locals: ^Local_Names)
 		rename_name(&node.text, source)
 		find_meanings(node)
 		if node.type == .Func && len(node.meanings) == 0 do write_out(node)
+		if node.type == .Func && before == VISITS && len(node.meanings) == 0 && len(node.children) == 2 && is_call(first(node)) {
+			for child in node.children do rename_node(child, source, locals)
+			what := first(node)
+			if len(what.meanings) == 1 do if visits := visits_of(what.meanings[0]); visits != nil {
+				inject_at(&what.children, len(what.children), last(node))
+				node.text, node.children = visits.name, what.children
+				node.meanings = slice.clone([]^Pred{visits})
+			}
+			return
+		}
 		if node.type == .Func && len(node.children) == 1 && is_exact_function(before) && before != node.text {
 			if value := find_declaration(node.text); value != nil do if _, is_group := value.derived_expr.(^ast.Proc_Group); is_group do node.text = before
 		}
+		if node.type == .Func && len(node.meanings) == 0 && find_declaration(node.text) != nil do if name := built_in_behind(node.text); name != "" && find_declaration(name) == nil do node.text = name
 		at := strings.index_byte(before, '.')
 		if at > 0 && before == node.text && source != nil && before not_in source.names do for other in source.imports do if other.name == before[:at] && other.owner != nil do missing_name(other, before[at+1:], node.line)
 	}
 	case .Var, .Convert, .Variant:
 		rename_type(&node.type_name, source)
 		make_list(&node.type_name, true)
-	case .Forall, .Exists, .Let:
+	case .Forall, .Exists, .Function, .Let:
+		if node.type == .Function do rename_type(&node.type_name, source)
 		inside: Local_Names
 		for name, can_be_called in locals do inside[name] = can_be_called
 		if node.type == .Let do inside[node.text] = false
 		else do for var in variables_of(node) do inside[var.text] = false
-		for child in node.children do rename_node(child, source, &inside)
+		if node.type == .Let do for child in node.children do rename_node(child, source, &inside)
+		else {
+			rename_node(last(node), source, &inside)
+			for var in variables_of(node) do if var.type_name.is_slice && is_given_to_slice(last(node), var.text) do rename_type(&var.type_name, source)
+			else do rename_node(var, source, &inside)
+		}
 		return
 	}
 	for child in node.children do rename_node(child, source, locals)
+}
+
+// sum_of(a) in 'forall a: []int :: ...', where sum_of is about a slice of the code. Otherwise it's a list, see make_list().
+is_given_to_slice :: proc(node: ^Ast_Node, name: string) -> bool {
+	for part in nodes_in(node) do if part.type == .Func do for child, i in part.children do if child.type == .Ident && child.text == name {
+		for pred in part.meanings do if i < len(pred.types) && pred.types[i].is_slice do return true
+	}
+	return false
 }
 
 // unchanged(x) is x == old(x), and fits(T, x) is x in min(T)..=max(T), if the code has nothing else with this name.
@@ -454,6 +525,7 @@ choose_declarations :: proc() {
 move_out_declarations :: proc() {
 	Search :: struct {
 		outer: string,
+		lit: ^ast.Proc_Lit, // of the outer one
 		names: map[string]bool,
 	}
 	search: Search
@@ -481,6 +553,7 @@ move_out_declarations :: proc() {
 			value_decl, is_value_decl := statement.derived_stmt.(^ast.Value_Decl)
 			if is_value_decl && !value_decl.is_mutable && can_move(search, block, value_decl) {
 				if value_decl.docs != nil && is_statement(value_decl.docs) do value_decl.docs = nil
+				for value, i in value_decl.values do if lit, is_proc := value.derived_expr.(^ast.Proc_Lit); is_proc do hand_on_types(search.lit, lit, block, plain_name(value_decl.names[i]))
 				append(&verifier.file.decls, statement)
 			}
 			else do append(&kept, with_known_elements(statement))
@@ -509,9 +582,39 @@ move_out_declarations :: proc() {
 	for i := 0; i < len(verifier.file.decls); i += 1 {
 		value_decl := verifier.file.decls[i].derived_stmt.(^ast.Value_Decl) or_continue
 		for value, j in value_decl.values do if lit, is_proc := value.derived_expr.(^ast.Proc_Lit); is_proc && lit.body != nil {
-			search.outer = plain_name(value_decl.names[j])
+			search.outer, search.lit = plain_name(value_decl.names[j]), lit
 			ast.walk(&visitor, lit.body)
 		}
+	}
+}
+
+// A procedure inside of a generic one can use its T. So it gets a '$T: typeid' of its own, and each call hands it on.
+hand_on_types :: proc(outer, inner: ^ast.Proc_Lit, block: ^ast.Node, name: string) {
+	if outer.type.params == nil do return
+	given: [dynamic]string
+	fields: [dynamic]^ast.Field
+	for field in outer.type.params.list do for poly in find_all(field, ^ast.Poly_Type) {
+		type := poly.type.name
+		if slice.contains(given[:], type) || count_declarations(inner, type) > 0 do continue
+		is_used := false
+		for used in find_all(inner, ^ast.Ident) do is_used ||= used.name == type
+		if !is_used do continue
+		own := ast.new(ast.Poly_Type, inner.pos, inner.end)
+		own.type = identifier(inner, type).derived_expr.(^ast.Ident)
+		declared := ast.new(ast.Field, inner.pos, inner.end)
+		declared.names, declared.type = slice.clone([]^ast.Expr{own}), ast.new(ast.Typeid_Type, inner.pos, inner.end)
+		for other in field.names do if other.derived == poly.derived do declared.type = field.type
+		append(&given, type)
+		append(&fields, declared)
+	}
+	if len(given) == 0 do return
+	if inner.type.params == nil do inner.type.params = ast.new(ast.Field_List, inner.pos, inner.end)
+	inner.type.params.list = slice.concatenate([][]^ast.Field{fields[:], inner.type.params.list})
+	inner.type.generic = true
+	for call in find_all(block, ^ast.Call_Expr) do if plain_name(call.expr) == name {
+		types := make([]^ast.Expr, len(given))
+		for &type, i in types do type = identifier(call, given[i])
+		call.args = slice.concatenate([][]^ast.Expr{types, call.args})
 	}
 }
 
@@ -692,6 +795,7 @@ complete_calls :: proc() {
 	walk(verifier.file, &types, proc(types: ^map[string]^ast.Proc_Type, node: ^ast.Node) -> bool {
 		call := node.derived.(^ast.Call_Expr) or_else nil
 		if call == nil do return true
+		if member := only_member_for(call, types^); member != nil do call.expr = identifier(call, plain_name(member))
 		if type := types[plain_name(call.expr)]; type != nil && type.params != nil do complete_call(call, type)
 		else if slice.contains(CHANGES_THE_LENGTH, plain_name(call.expr)) && type == nil && len(call.args) > 1 { // resize(&a, n, loc = loc): only for a message
 			if last, is_named := call.args[len(call.args)-1].derived_expr.(^ast.Field_Value); is_named && plain_name(last.field) == "loc" do call.args = call.args[:len(call.args)-1]
@@ -700,12 +804,38 @@ complete_calls :: proc() {
 	})
 }
 
+
+// parse_i64(text), where parse_i64 is a group and only one procedure in it can be called with one argument. If several can then it depends on the
+// types, see find_in_group().
+only_member_for :: proc(call: ^ast.Call_Expr, types: map[string]^ast.Proc_Type) -> (only: ^ast.Expr) {
+	value := find_declaration(plain_name(call.expr)) if plain_name(call.expr) != "" else nil
+	if value == nil do return nil
+	group, is_group := value.derived_expr.(^ast.Proc_Group)
+	if !is_group do return nil
+	for member in group.args {
+		type := types[plain_name(member)]
+		if type == nil || type.params == nil || variadic_part(type) != nil do return nil
+		if complete_args(call, type) == nil do continue
+		if only != nil do return nil
+		only = member
+	}
+	return
+}
+
+variadic_part :: proc(type: ^ast.Proc_Type) -> ^ast.Ellipsis {
+	if len(type.params.list) == 0 || type.params.list[len(type.params.list)-1].type == nil do return nil
+	return type.params.list[len(type.params.list)-1].type.derived_expr.(^ast.Ellipsis) or_else nil
+}
+
 complete_call :: proc(call: ^ast.Call_Expr, type: ^ast.Proc_Type) {
+	if rest := variadic_part(type); rest != nil do put_together(call, type, rest)
+	if args := complete_args(call, type); args != nil do call.args = args
+}
+
+// All arguments in the order of the parameters, or nil if they don't fit
+complete_args :: proc(call: ^ast.Call_Expr, type: ^ast.Proc_Type) -> []^ast.Expr {
 	names: [dynamic]string
 	args: [dynamic]^ast.Expr
-	if last := type.params.list[len(type.params.list)-1] if len(type.params.list) > 0 else nil; last != nil && last.type != nil do if rest, is_variadic := last.type.derived_expr.(^ast.Ellipsis); is_variadic {
-		put_together(call, type, rest)
-	}
 	for field in type.params.list do for name in field.names {
 		append(&names, plain_name(name))
 		left_out: ^ast.Expr
@@ -716,15 +846,15 @@ complete_call :: proc(call: ^ast.Call_Expr, type: ^ast.Proc_Type) {
 		}
 		append(&args, left_out)
 	}
-	if len(call.args) > len(args) do return
+	if len(call.args) > len(args) do return nil
 	for arg, i in call.args {
 		named, is_named := arg.derived_expr.(^ast.Field_Value)
 		position, is_known := i, true
 		if is_named do position, is_known = slice.linear_search(names[:], plain_name(named.field))
-		if !is_known do return
+		if !is_known do return nil
 		args[position] = named.value if is_named else arg
 	}
-	if !slice.contains(args[:], nil) do call.args = args[:]
+	return args[:] if !slice.contains(args[:], nil) else nil
 }
 
 // sum(1, 2, 3) is sum([]int{1, 2, 3}), and sum(..a) is sum(a).

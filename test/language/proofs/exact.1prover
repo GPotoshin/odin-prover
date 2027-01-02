@@ -1,0 +1,17 @@
+package proofs
+
+// Both boundaries matter when choosing a mesh from a real tolerance.
+floor_interval :: lemma(x: Real) {
+	ensures Real(floor_zahl(x)) <= x && x < Real(floor_zahl(x)+1)
+}
+floor_examples :: lemma() {
+	ensures floor_zahl(-1.25) == -2
+	ensures floor_zahl(2.0) == 2
+	ensures floor_zahl(18446744073709551616.5) == 18446744073709551616
+}
+
+// Keys differing by a machine word must keep independent values.
+distinct_zahl_keys :: lemma(tags: map[Zahl]Real, i,j: Zahl) {
+	requires i != j
+	ensures tags[i := 1][j := 2][i] == 1
+}

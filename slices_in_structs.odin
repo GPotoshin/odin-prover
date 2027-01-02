@@ -96,7 +96,7 @@ as_it_was :: proc(part: Term) -> Term {
 }
 
 element_of :: proc(whole: Value, index: Term) -> Value {
-	element := Value{type = whole.type.element, ast = element_at(whole.ast, index)}
+	element := Value{type = whole.type.element, ast = element_in_table(whole.ast, index)}
 	return element if whole.kind == .Slice && !whole.is_loose && element.kind != .Slice else loaded(element)
 }
 

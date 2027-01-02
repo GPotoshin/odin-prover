@@ -1,0 +1,38 @@
+package counting_preds
+
+up :: pred(a: []int, l, u: int) { l + 1 >= u || (a[l] <= a[l + 1] && up(a, l + 1, u)) }
+up_2 :: pred(a: []int, l, u: int) { true if l > u - 2 else a[l] <= a[l + 1] && up_2(a, l + 1, u) }
+up_3 :: pred(a: []int, l, u: int) { l < u - 1 ==> up_3(a, l + 1, u) && a[l] <= a[l + 1] }
+down :: pred(a: []int, l, u: int) { l + 1 >= u || (down(a, l, u - 1) && forall p in l..<u :: a[p] <= a[u - 1]) }
+positive :: pred(a: []int, n: Nat) { n == 0 || a[n - 1] > 0 && positive(a, n - 1) }
+positive_2 :: pred(a: []int, n: Nat) { positive_2(a, n - 1) && a[n - 1] > 0 if n > 0 else true }
+
+up_wrong :: lemma(a: []int, l, u: int) {
+	requires up(a, l, u) && 0 <= l && l < u && u < len(a)
+	ensures a[u - 1] <= a[u]
+}
+
+up_2_wrong :: lemma(a: []int, l, u: int) {
+	requires up_2(a, l, u) && 0 <= l && l < u && u < len(a)
+	ensures a[u - 1] <= a[u]
+}
+
+up_3_wrong :: lemma(a: []int, l, u: int) {
+	requires up_3(a, l, u) && 0 < l && l < u && u < len(a)
+	ensures a[l - 1] <= a[l]
+}
+
+down_wrong :: lemma(a: []int, l, u: int) {
+	requires down(a, l, u) && 0 <= l && l < u && u < len(a)
+	ensures a[u - 1] <= a[u]
+}
+
+pos_wrong :: lemma(a: []int, n: Nat) {
+	requires positive(a, n) && n < len(a)
+	ensures a[n] > 0
+}
+
+pos_2_wrong :: lemma(a: []int, n: Nat) {
+	requires 0 < n && n < len(a) && a[n - 1] > 0
+	ensures positive_2(a, n)
+}

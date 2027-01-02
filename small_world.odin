@@ -51,7 +51,6 @@ start_helper :: proc(job: Theorem_Job) {
 	}
 	close_pipe(to)
 	close_pipe(job.pipe)
-	verifier.parent = parent_id()
 	verifier.is_small = true
 	log_to(add_log_entry())
 	Executed :: struct {

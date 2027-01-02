@@ -272,6 +272,25 @@ add_idea :: proc(seen: ^map[string]int, node: ^Ast_Node, offset, first: int, sta
 	return true
 }
 
+// In the same file, or in a clause of the theorem or of what it calls. All others fit to its variables only by chance, and there can be many.
+preds_nearby :: proc(theorem: ^Theorem) -> map[^Pred]bool {
+	add :: proc(found: ^map[^Pred]bool, node: ^Ast_Node) {
+		for part in nodes_in(node) do for pred in part.meanings do if !found[pred] {
+			found[pred] = true
+			add(found, pred.body)
+		}
+	}
+	found: map[^Pred]bool
+	files := slice.to_dynamic([]^Source_File{source_of(line_of(theorem))})
+	for clause in clauses_of(theorem) {
+		add_once(&files, source_of(clause.line))
+		add(&found, clause.prop)
+	}
+	for used in theorem.runs do for clause in clauses_of(used) do add(&found, clause.prop)
+	for pred in verifier.preds do if slice.contains(files[:], source_of(pred.place.line)) do found[pred] = true
+	return found
+}
+
 collect_ideas :: proc(loop: Loop, changes: Changes, state: ^State, entry: []Binding, invariants: []Clause) {
 	known := &verifier.collected
 	offset, line := loop.statement.pos.offset, loop.statement.pos.line
@@ -387,8 +406,8 @@ collect_ideas :: proc(loop: Loop, changes: Changes, state: ^State, entry: []Bind
 	for part in parts do if part.type == .Exists || part.type == .Forall do about_a_part(&p, part, numbers[:], slices[:])
 	about_maps(&p, numbers[:], slices[:])
 	// What is defined in clauses, for all variables that fit: is_heap(h), x == fib(k)
-	here := source_of(line_of(verifier.theorem))
-	for pred in verifier.preds do if !pred.is_built_in && !pred.failed && source_of(pred.place.line).owner == here.owner {
+	here, near := source_of(line_of(verifier.theorem)), preds_nearby(verifier.theorem)
+	for pred in verifier.preds do if !pred.is_built_in && !pred.failed && near[pred] && source_of(pred.place.line).owner == here.owner {
 		if len(pred.params) == 0 || len(pred.params) > MOST_PARAMETERS || len(pred.types) != len(pred.params) do continue
 		// Most of them are only declared when the first clause uses them. If a type is generic then the evaluation shows what fits.
 		types: [MOST_PARAMETERS]^Type
@@ -605,15 +624,23 @@ prove_with_ideas :: proc(work: ^time.Duration) -> bool {
 	return is_proved
 }
 
+// What a loop does in its runs says which invariants it could have.
+may_learn_from_runs :: proc(theorem: ^Theorem) -> bool { return len(find_loops(theorem.lit.body)) > 0 && why_not_run(theorem) == "" }
+
 try_ideas :: proc(states: []Check_State, work: ^time.Duration) -> bool {
 	verifier.asks_for_ideas, verifier.has_tried_ideas = false, true
-	runs := runs_like_examples(verifier.theorem, states, try_runs(verifier.theorem))
 	before, theorem := verifier^, verifier.theorem^
 	own_storage(verifier, Verifier)
 	own_storage(verifier.theorem, Theorem)
-	verifier.is_proved_with_ideas = len(runs.broken) == 0 && prove_with_ideas(work)
+	verifier.is_proved_with_ideas = prove_with_unsaid(work)
+	if !verifier.is_proved_with_ideas && may_learn_from_runs(verifier.theorem) {
+		runs := runs_like_examples(verifier.theorem, states, try_runs(verifier.theorem))
+		verifier.is_proved_with_ideas = len(runs.broken) == 0 && prove_with_ideas(work)
+	}
 	if verifier.is_proved_with_ideas do return true
+	runs, runs_job, has_tried_examples := verifier.runs, verifier.runs_job, verifier.has_tried_examples // these are about the code, whatever has been tried
 	verifier^, verifier.theorem^ = before, theorem
+	verifier.runs, verifier.runs_job, verifier.has_tried_examples = runs, runs_job, has_tried_examples
 	return false
 }
 
@@ -628,7 +655,6 @@ Rival :: struct {
 
 start_rival :: proc(work: time.Duration) -> (is_copy: bool) {
 	verifier.asks_for_ideas, verifier.has_tried_ideas = false, true
-	original := process_id()
 	from, to := make_pipe()
 	process, pipe := start_process()
 	if process != 0 {
@@ -637,7 +663,11 @@ start_rival :: proc(work: time.Duration) -> (is_copy: bool) {
 		return false
 	}
 	close_pipe(to)
-	verifier.rival, verifier.parent = {true, 0, from, pipe, work}, original
+	if verifier.runs_job.process != 0 { // the original waits for it. If both read from its pipe then nobody gets everything
+		close_pipe(verifier.runs_job.pipe)
+		verifier.runs_job = {}
+	}
+	verifier.rival = {true, 0, from, pipe, work}
 	return true
 }
 
@@ -656,7 +686,7 @@ win :: proc(work: ^time.Duration) {
 	for len(received) < size_of(time.Duration) && read_more(verifier.rival.from, &received) {}
 	if len(received) < size_of(time.Duration) do end_now() // the original has a proof too
 	work^ += (^time.Duration)(raw_data(received))^
-	verifier.rival, verifier.parent = {}, parent_id()
+	verifier.rival, started_by = {}, 0 // the original ends now
 }
 
 give_way :: proc(work: time.Duration) -> ! {

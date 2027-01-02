@@ -145,6 +145,10 @@ is_no_integer :: proc(number, other: Value) -> bool {
 mixed_error :: proc(node, a, b: ^Ast_Node, left, right: Value) -> (ok: bool) {
 	wider, other := left, b
 	if left.kind != .Real && (right.kind == .Real || right.kind == .Int || left.kind != .Int && right.length > left.length) || left.kind == .Real && right.kind == .Real && right.length > left.length do wider, other = right, a
+	// u8(x) of a negative x is another number, and int(x) never is.
+	if left.kind != .Real && right.kind != .Real && left.type != nil && right.type != nil && is_integer_type(left.type) && is_integer_type(right.type) && left.type.is_signed != right.type.is_signed && max(left.length, right.length) < 64 {
+		return clause_error(node, "'%s' is %s and '%s' is %s, so both need a conversion, like int(%s) and int(%s)", text_of_node(a), kind_of(left), text_of_node(b), kind_of(right), text_of_node(a), text_of_node(b))
+	}
 	return clause_error(node, "'%s' is %s and '%s' is %s, so one of them needs a conversion as in Odin, like %s(%s)", text_of_node(a), kind_of(left), text_of_node(b), kind_of(right), kind_of(wider), text_of_node(other))
 }
 

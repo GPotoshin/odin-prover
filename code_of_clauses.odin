@@ -114,21 +114,24 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 	#partial switch node.type {
 	case .Int, .Rune: return number(node.text, exactly, false)
 	case .Float: return node.text, !exactly || cant_run(g, ABOUT_REALS)
-	case .String: return node.text, true
+	case .String:
+		add_once(&g.texts, node.text)
+		return node.text, true
 	case .Member: return fmt.aprintf(".%s", node.text), true
 	case .Literal:
 		if node.type_name.name != "" {
 			parts := make([]string, len(node.children))
+			element := element_type_name(node.type_name)
 			for child, i in node.children {
-				if child.type == .Set do parts[i] = fmt.aprintf("%s = %s", code_of_node(g, first(child)) or_return, code_of_node(g, last(child)) or_return)
-				else do parts[i] = code_of_node(g, child) or_return
+				if child.type == .Set do parts[i] = fmt.aprintf("%s = %s", code_of_node(g, first(child)) or_return, code_as(g, last(child), element) or_return)
+				else do parts[i] = code_as(g, child, element) or_return
 			}
 			return fmt.aprintf("%s{{%s}}", code_of_type_name(node.type_name, nil), strings.join(parts, ", ")), true
 		}
 		if !slice.any_of_proc(node.children[:], proc(child: ^Ast_Node) -> bool { return child.type == .Rest }) {
 			// In Odin it would lie on the stack, and it can be a part of the result.
 			is_slice := strings.has_prefix(wanted, "[]")
-			elements := list_of_code(g, node.children[:], wanted[2:] if is_slice else "") or_return
+			elements := list_of_code(g, node.children[:], wanted[2:] if is_slice else "", {name = wanted[len("[]FF_"):]} if wanted == "[]FF_Real" || wanted == "[]FF_Complex" else {}) or_return
 			return fmt.aprintf("ff_lasting(%s{{%s}})" if is_slice && len(elements) > 0 else "%s{{%s}}", wanted if is_slice && len(elements) > 0 else "", elements), true
 		}
 		#reverse for child in node.children {
@@ -144,13 +147,15 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 		return text, true
 	case .Ident:
 		if known := find_code_name(g, node.text); known != nil do return number(known.code, exactly, known.is_exact)
+		if len(node.meanings) == 1 do return name_of_pred(g, node.meanings[0])
 		return number(odin_name(node.text), exactly, false)
 	case .Forall, .Exists: return code_of_quantifier(g, node)
+	case .Function: return "", cant_run(g, "a func without a name")
 	case .Let:
 		name := unique_name(g, node.text)
 		is_exact_value := is_exact_node(g, first(node))
 		say(g, "%s := %s", name, code_of_node(g, first(node)) or_return)
-		append(&g.env, Code_Name{name = node.text, code = name, is_exact = is_exact_value, is_real = is_real_node(g, first(node)), type = type_in_clause(g, first(node))})
+		append(&g.env, Code_Name{name = node.text, code = name, is_exact = is_exact_value, type = type_in_clause(g, first(node))})
 		text, ok = code_of_node(g, last(node), exactly, wanted)
 		pop(&g.env)
 		return
@@ -162,8 +167,9 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 			outer := g.b
 			inside: strings.Builder
 			g.b = &inside
-			is_real := !is_exact && type != "bool" && (gives_number(node.children[1]) || gives_number(last(node))) && is_real_node(g, node)
-			for i in 0..<2 do branches[i] = fmt.aprintf("%s(%s)", code_to_exact(type_in_clause(g, node)), code_of_real(g, node.children[i+1]) or_return) if is_real else code_of_node(g, node.children[i+1], exactly || is_exact, wanted) or_return
+			its_type := type_in_clause(g, node)
+			if !is_real_type(its_type) && !is_exact && type != "bool" && (gives_number(node.children[1]) || gives_number(last(node))) && is_real_node(g, node) do its_type = {name = "Real"}
+			for i in 0..<2 do branches[i] = code_as(g, node.children[i+1], its_type) or_return if is_real_type(its_type) else code_of_node(g, node.children[i+1], exactly || is_exact, wanted) or_return
 			g.b = outer
 			if len(inside.buf) == 0 {
 				are_numbers := node.children[1].type == .Int && last(node).type == .Int && !exactly
@@ -177,7 +183,8 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 		return target, true
 	case .Index:
 		if known := find_code_name(g, last(node).text); known != nil && known.is_element && last(node).type == .Ident do return number(known.code, exactly, false)
-		text = fmt.aprintf("ff_at(%s, %s)", code_of_node(g, first(node)) or_return, code_of_node(g, last(node)) or_return)
+		whole := code_of_node(g, first(node), wanted = code_of_type_name(type_in_clause(g, first(node)), nil) if first(node).type == .Literal else "") or_return
+		text = fmt.aprintf("ff_at(%s, %s)", whole, code_of_node(g, last(node)) or_return)
 		return number(text, exactly, false)
 	case .Part:
 		whole := code_of_node(g, first(node)) or_return
@@ -193,7 +200,9 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 		return number(fmt.aprintf("ff_behind(%s)^", code_of_node(g, first(node)) or_return), exactly, false)
 	case .Address: return fmt.aprintf("new_clone(%s)", code_of_node(g, first(node)) or_return), true
 	case .Variant: return number(fmt.aprintf("ff_variant(%s, %s)", code_of_node(g, first(node)) or_return, code_of_type_name(node.type_name, nil)), exactly, false)
-	case .Update: return fmt.aprintf("ff_with_element(%s, %s, %s)", code_of_node(g, first(node)) or_return, code_of_node(g, node.children[1]) or_return, code_of_node(g, last(node)) or_return), true
+	case .Update:
+		element := code_as(g, last(node), element_type_name(type_in_clause(g, first(node)))) or_return
+		return fmt.aprintf("ff_with_element(%s, %s, %s)", code_of_node(g, first(node)) or_return, code_of_node(g, node.children[1]) or_return, element), true
 	case .Struct:
 		base := first(node)
 		if (base.type == .Ident || base.type == .Func) && find_code_name(g, base.text) == nil && is_name_of_type(base.text) { // List{...} or List(T){...}
@@ -203,7 +212,7 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 				for type in verifier.types do if type.name == base.text do for field, j in type.fields {
 					if field.name == set.text if set.text != "" else i == j do its_type, is_in_box = field.type, is_boxed(type, field)
 				}
-				value := code_of_node(g, first(set), wanted = without_exact_types(its_type)) or_return if !is_exact_name(its_type) else fmt.aprintf("%s(%s)", code_to_exact(its_type), code_of_real(g, first(set)) or_return)
+				value := code_as(g, first(set), {name = its_type}) or_return if is_exact_name(its_type) else code_of_node(g, first(set), wanted = without_exact_types(its_type)) or_return
 				if is_in_box do value = fmt.aprintf("ff_box(%s, %s)", its_type, value)
 				parts[i] = fmt.aprintf("%s = %s", set.text, value) if set.text != "" else value
 			}
@@ -214,7 +223,7 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 		say(g, "%s := %s", target, code_of_node(g, base) or_return)
 		for set in node.children[1:] {
 			its_type := type_in_clause(g, make_node(.Field, node.line, set.text, base))
-			value := code_of_node(g, first(set)) or_return if !is_exact_name(its_type) else fmt.aprintf("%s(%s)", code_to_exact(its_type), code_of_real(g, first(set)) or_return)
+			value := code_as(g, first(set), its_type) or_return
 			say(g, "ff_put_into(&%s.%s, %s)" if is_box_somewhere(set.text) else "%s.%s = %s", target, set.text, value)
 		}
 		return target, true
@@ -225,10 +234,16 @@ code_of_node :: proc(g: ^Generator, node: ^Ast_Node, exactly := false, wanted :=
 	return "", cant_run(g, node.text)
 }
 
-list_of_code :: proc(g: ^Generator, nodes: []^Ast_Node, wanted := "") -> (text: string, ok: bool) {
+list_of_code :: proc(g: ^Generator, nodes: []^Ast_Node, wanted := "", type := Type_Name{}) -> (text: string, ok: bool) {
 	parts := make([]string, len(nodes))
-	for node, i in nodes do parts[i] = code_of_node(g, node, wanted = wanted) or_return
+	for node, i in nodes do parts[i] = code_as(g, node, type, wanted) or_return
 	return strings.join(parts, ", "), true
+}
+
+// A 1 becomes an exact number if the type is one of those.
+code_as :: proc(g: ^Generator, node: ^Ast_Node, type: Type_Name, wanted := "") -> (text: string, ok: bool) {
+	if !is_real_type(type) do return code_of_node(g, node, wanted = wanted)
+	return fmt.aprintf("%s(%s)", code_to_exact(type.name), code_of_real(g, node) or_return), true
 }
 
 is_name_of_type :: proc(name: string) -> bool {
@@ -240,35 +255,73 @@ is_name_of_type :: proc(name: string) -> bool {
 	return names_a_type(value)
 }
 
-// The name of its type if the clauses say it: of a variable, of a field, and of what a func returns
-type_in_clause :: proc(g: ^Generator, node: ^Ast_Node) -> string {
+// Its type if the clauses say it: of a variable, of a field, of an element, and of what a func returns
+type_in_clause :: proc(g: ^Generator, node: ^Ast_Node) -> (type: Type_Name) {
 	#partial switch node.id {
 	case .Plus, .Minus, .Times, .Divide, .Neg:
-		for child in node.children do if type := type_in_clause(g, child); type == EXACT_COMPLEX || child == last(node) do return type
+		for child in node.children do if its := type_in_clause(g, child); type.name == "" || is_real_type(its) && type.name != EXACT_COMPLEX do type = its
+		return
 	case .None:
-	case: return ""
+	case: return
 	}
 	#partial switch node.type {
 	case .Ident: if known := find_code_name(g, node.text); known != nil do return known.type
-	case .If: return type_in_clause(g, node.children[1])
-	case .Struct: return first(node).text if first(node).type == .Ident && is_name_of_type(first(node).text) else type_in_clause(g, first(node))
+	case .Literal:
+		if node.type_name.name != "" do return node.type_name
+		type = {name = "int", is_slice = true}
+		for child in node.children do if its := type_in_clause(g, child); its.name != "" && is_just_a_name(its) do type.name, type.arguments = its.name, its.arguments
+	case .Let, .Part, .Update: return type_in_clause(g, first(node)) if node.type != .Let else {}
+	case .Index: return element_type_name(type_in_clause(g, first(node)))
+	case .If: for branch in node.children[1:] do if its := type_in_clause(g, branch); type.name == "" || is_real_type(its) do type = its
+	case .Struct: return {name = first(node).text} if first(node).type == .Ident && is_name_of_type(first(node).text) else type_in_clause(g, first(node))
 	case .Field:
-		declared := find_declaration(type_in_clause(g, first(node)))
-		if declared != nil do if type, is_struct := declared.derived_expr.(^ast.Struct_Type); is_struct {
-			for field in type.fields.list do for name in field.names do if plain_name(name) == node.text do return plain_name(field.type)
+		declared := find_declaration(type_in_clause(g, first(node)).name)
+		if declared != nil do if its, is_struct := declared.derived_expr.(^ast.Struct_Type); is_struct {
+			for field in its.fields.list do for name in field.names do if plain_name(name) == node.text do return read_type_name(field.type)
 		}
 	case .Func:
-		if !is_call(node) do return ""
-		if len(node.meanings) > 0 do return node.meanings[0].result.name if is_just_a_name(node.meanings[0].result) else ""
-		if len(node.children) == 0 do return ""
-		inside := type_in_clause(g, first(node))
+		if !is_call(node) do return
+		if len(node.meanings) > 0 do return node.meanings[0].result
+		if known := find_code_name(g, node.text); known != nil && known.type.is_procedure do return known.type.arguments[len(known.type.arguments)-1]
+		if len(node.children) == 0 do return
+		type = type_in_clause(g, first(node))
 		switch node.text {
-		case "old", "conj", "abs", "real", "imag": return "Real" if inside == EXACT_COMPLEX && node.text != "old" && node.text != "conj" else inside
-		case "complex": return EXACT_COMPLEX if inside == "Real" || type_in_clause(g, last(node)) == "Real" else ""
-		case EXACT_COMPLEX: return node.text
+		case "old", "at", "conj":
+		case "abs", "real", "imag": if type.name == EXACT_COMPLEX do return {name = "Real"}
+		case "min", "max", "clamp": for child in node.children do if its := type_in_clause(g, child); is_real_type(its) do return its
+		case "complex": return {name = EXACT_COMPLEX} if is_real_type(type) || is_real_type(type_in_clause(g, last(node))) else {}
+		case EXACT_COMPLEX, "Real": return {name = node.text}
+		case: return {}
 		}
 	}
-	return ""
+	return
+}
+
+// What is in a slice, an array or a map of this type
+element_type_name :: proc(type: Type_Name) -> Type_Name {
+	if type.is_pointer && type.name == LIST do return type.arguments[0]
+	if is_just_a_name(type) && !type.is_counted && type.counted_by == "" do return {}
+	return type.inside^ if type.inside != nil else {name = type.name, arguments = type.arguments, is_pointer = type.is_pointer && (type.is_slice || type.is_map || type.length != nil)}
+}
+
+// A type of the code, or no name if nobody here asks about it
+read_type_name :: proc(type: ^ast.Expr) -> (name: Type_Name) {
+	inside: ^ast.Expr
+	#partial switch e in type.derived_expr {
+	case ^ast.Array_Type:         name, inside = {is_slice = e.len == nil, is_counted = e.len != nil}, e.elem
+	case ^ast.Dynamic_Array_Type: name, inside = {is_slice = true}, e.elem
+	case ^ast.Map_Type:           name, inside = {is_map = true}, e.value
+	case ^ast.Pointer_Type:       name, inside = {is_pointer = true}, e.elem
+	case ^ast.Call_Expr:
+		name = {name = plain_name(e.expr), arguments = make([]Type_Name, len(e.args))}
+		for argument, i in e.args do name.arguments[i] = read_type_name(argument)
+		return
+	case: return {name = plain_name(type)}
+	}
+	its := read_type_name(inside)
+	name.name, name.arguments = its.name, its.arguments
+	if !is_just_a_name(its) do name.inside = new_clone(its)
+	return
 }
 
 gives_number :: proc(node: ^Ast_Node) -> bool { return node.id == .Plus || node.id == .Minus || node.id == .Times || node.id == .Divide || node.type == .Float || is_call(node) }
@@ -291,7 +344,7 @@ code_into :: proc(g: ^Generator, node: ^Ast_Node, sink: string, exactly: bool, c
 		name := unique_name(g, node.text)
 		is_exact := is_exact_node(g, first(node))
 		say(g, "%s := %s", name, code_of_node(g, first(node)) or_return)
-		append(&g.env, Code_Name{name = node.text, code = name, is_exact = is_exact, is_real = is_real_node(g, first(node)), type = type_in_clause(g, first(node))})
+		append(&g.env, Code_Name{name = node.text, code = name, is_exact = is_exact, type = type_in_clause(g, first(node))})
 		defer pop(&g.env)
 		code_into(g, last(node), sink, exactly, cast_to, wanted) or_return
 		say(g, "}}")
@@ -319,7 +372,7 @@ code_into :: proc(g: ^Generator, node: ^Ast_Node, sink: string, exactly: bool, c
 
 // Is it calculated with the numbers of running/reals.odin? In a #Real that is for the types to decide, because an index there is still an int.
 is_real_node :: proc(g: ^Generator, node: ^Ast_Node) -> bool {
-	if .Real in node.traversal_flags || is_exact_name(type_in_clause(g, node)) do return true
+	if .Real in node.traversal_flags || is_real_type(type_in_clause(g, node)) do return true
 	#partial switch node.id {
 	case .Plus, .Minus, .Times, .Divide: return is_real_node(g, first(node)) || is_real_node(g, last(node))
 	case .Neg: return is_real_node(g, first(node))
@@ -327,7 +380,6 @@ is_real_node :: proc(g: ^Generator, node: ^Ast_Node) -> bool {
 	case: return false
 	}
 	if node.type == .If do return is_real_node(g, node.children[1]) || is_real_node(g, last(node))
-	if known := find_code_name(g, node.text); node.type == .Ident && known != nil do return known.is_real
 	if !is_call(node) do return false
 	if len(node.meanings) > 0 do return is_real_type(node.meanings[0].result)
 	if node.text == "old" || node.text == "abs" || node.text == "min" || node.text == "max" do for child in node.children do if is_real_node(g, child) do return true
@@ -506,10 +558,17 @@ code_of_quantifier :: proc(g: ^Generator, node: ^Ast_Node) -> (text: string, ok:
 	for variable, i in variables {
 		name := unique_name(g, "k" if variable.text == "" || variable.text[0] == '#' else variable.text)
 		label := fmt.tprintf("%s: ", loop) if i == 0 else ""
-		entry := Code_Name{name = variable.text, code = name, is_real = is_real_type(variable.type_name), type = variable.type_name.name if is_just_a_name(variable.type_name) else ""}
+		entry := Code_Name{name = variable.text, code = name, type = variable.type_name}
 		if variable.text != "" && variable.text[0] == '#' {
 			say(g, "%sfor %s in ff_keys(%s) {{", label, name, code_of_node(g, first(last(variable))) or_return)
 			entry.is_element = true
+			entry.type = element_type_name(type_in_clause(g, first(last(variable))))
+			append(&g.env, entry)
+			continue
+		}
+		if whole := map_with_keys(g, node, variable.text); whole != nil {
+			say(g, "%sfor %s in ff_keys(%s) {{", label, name, code_of_node(g, whole) or_return)
+			entry.is_exact = is_exact_type(variable.type_name)
 			append(&g.env, entry)
 			continue
 		}
@@ -556,6 +615,22 @@ code_of_quantifier :: proc(g: ^Generator, node: ^Ast_Node) -> (text: string, ok:
 	return truth, true
 }
 
+// 'forall k :: k in m ==> ...' and 'exists k :: k in m && ...' are only about the keys of m.
+map_with_keys :: proc(g: ^Generator, node: ^Ast_Node, name: string) -> ^Ast_Node {
+	is_map :: proc(g: ^Generator, node: ^Ast_Node) -> bool {
+		whole := first(node) if node.type == .Behind || node.type == .Func && node.text == "old" else node
+		if find_code_name(g, whole.text) == nil && whole.type == .Ident do for param in g.theorem.params do if param.name == whole.text do return is_map_type(param.type)
+		return type_in_clause(g, whole).is_map
+	}
+	said := last(node)
+	if node.type == .Forall && said.id != .Implies do return nil
+	for part in conjuncts_of_node(first(said) if node.type == .Forall else said) do if part.id == .In && first(part).type == .Ident && first(part).text == name && is_map(g, last(part)) {
+		for variable in variables_of(node) do if mentions(last(part), variable.text) do return nil
+		return last(part)
+	}
+	return nil
+}
+
 // 'exists k :: n == d * k' is only about n / d
 only_value :: proc(node: ^Ast_Node, name: string) -> (value, factor: ^Ast_Node) {
 	if node.type != .Exists || len(variables_of(node)) != 1 || last(node).id != .Eq do return
@@ -578,6 +653,9 @@ is_number_in :: proc(body: ^Ast_Node, name: string) -> bool {
 
 code_of_call :: proc(g: ^Generator, node: ^Ast_Node, exactly: bool) -> (text: string, ok: bool) {
 	name := node.text
+	if name == "floor_zahl" && len(node.meanings) == 0 && find_declaration(name) == nil {
+		return "", cant_run(g, "the exact floor of a Real")
+	}
 	if ieee_predicate(name) && len(node.meanings) == 0 && find_declaration(name) == nil && len(node.children) == 1 {
 		return fmt.aprintf("ff_%s(%s)", name, code_of_node(g, first(node)) or_return), true
 	}
@@ -592,7 +670,7 @@ code_of_call :: proc(g: ^Generator, node: ^Ast_Node, exactly: bool) -> (text: st
 		}
 		for ghost in verifier.ghosts do if mentions(first(node), ghost.name) {
 			add_once(&g.olds, ghost.name)
-			append(&g.env, Code_Name{name = ghost.name, code = name_of_old(ghost.name), is_exact = is_exact_type(ghost.type)})
+			append(&g.env, Code_Name{name = ghost.name, code = name_of_old(ghost.name), is_exact = is_exact_type(ghost.type), type = ghost.type})
 		}
 		return code_of_node(g, first(node), exactly && is_exact_node(g, first(node)))
 	case "at":
@@ -600,7 +678,7 @@ code_of_call :: proc(g: ^Generator, node: ^Ast_Node, exactly: bool) -> (text: st
 		defer resize(&g.env, depth)
 		for part in nodes_in(first(node)) do if part.type == .Ident && part.id == .None {
 			known := find_code_name(g, part.text)
-			append(&g.env, Code_Name{name = part.text, code = fmt.aprintf("ff_at_%s_%s", last(node).text, part.text), is_exact = known != nil && known.is_exact})
+			append(&g.env, Code_Name{name = part.text, code = fmt.aprintf("ff_at_%s_%s", last(node).text, part.text), is_exact = known != nil && known.is_exact, type = known.type if known != nil else {}})
 		}
 		return code_of_node(g, first(node), exactly && is_exact_node(g, first(node)))
 	case "Zahl", "Nat":
@@ -608,7 +686,7 @@ code_of_call :: proc(g: ^Generator, node: ^Ast_Node, exactly: bool) -> (text: st
 		if can_overflow(inside) && !is_exact_node(g, inside) && !contextual_word(inside) do return fmt.aprintf("i128(%s)", code_of_node(g, inside) or_return), true
 		return code_of_node(g, inside, true)
 	case "Real", EXACT_COMPLEX: if is_exact_name(name) do return fmt.aprintf("%s(%s)", code_to_exact(name), code_of_real(g, first(node)) or_return), true
-	case "is_disjoint": return "true", true
+	case "is_disjoint": return fmt.aprintf("ff_is_disjoint(%s)", list_of_code(g, node.children[:]) or_return), true
 	case "is_pure": if len(node.meanings) == 0 && len(node.children) == 1 do return fmt.aprintf("ff_is_pure(%s)", code_of_node(g, first(node)) or_return), true
 	case "seen": if len(node.meanings) == 0 && len(node.children) == 1 {
 		name := text_of_node(first(node).children[0] if first(node).type == .Behind else first(node))
@@ -632,7 +710,7 @@ code_of_call :: proc(g: ^Generator, node: ^Ast_Node, exactly: bool) -> (text: st
 		pred := node.meanings[0]
 		for &argument, i in arguments {
 			if is_real_type(pred.types[i]) {
-				argument = fmt.aprintf("%s(%s)", code_to_exact(pred.types[i].name), code_of_real(g, node.children[i]) or_return)
+				argument = code_as(g, node.children[i], pred.types[i]) or_return
 				continue
 			}
 			argument = code_of_node(g, node.children[i], is_exact_type(pred.types[i]), "" if pred.types[i].is_polymorphic else code_of_type_name(pred.types[i], nil)) or_return
@@ -681,7 +759,7 @@ code_of_call :: proc(g: ^Generator, node: ^Ast_Node, exactly: bool) -> (text: st
 		if called != nil && i < len(called.params) && called.params[i].type != nil && called.params[i].type.kind == .Int && is_exact_node(g, node.children[i]) do argument = fmt.aprintf("int(%s)", argument)
 	}
 	switch name {
-	case "count_ones", "count_trailing_zeros", "count_leading_zeros": if find_declaration(name) == nil do return fmt.aprintf("ff_%s(%s)", name, arguments[0]), true
+	case "count_ones", "count_trailing_zeros", "count_leading_zeros", "byte_swap": if find_declaration(name) == nil do return fmt.aprintf("ff_%s(%s)", name, arguments[0]), true
 	}
 	return fmt.aprintf("%s(%s)", odin_name(name), strings.join(arguments, ", ")), true
 }
@@ -723,7 +801,8 @@ name_of_pred :: proc(g: ^Generator, pred: ^Pred) -> (name: string, ok: bool) {
 		append(&g.waiting, pred)
 	}
 	piece := g.preds[pred]
-	if g.pieces[piece].is_off || pred.body == nil || pred.is_set do return "", cant_run(g, fmt.tprintf("the pred '%s' %s", pred.name, g.pieces[piece].why if g.pieces[piece].is_off else "has no body: a pred is 'name :: pred(parameters) -> type { expression }', and one with no braces is only a declaration for an axiom to talk about"))
+	if pred.is_set do return "", cant_run(g, fmt.tprintf("the pred '%s' uses itself, and nothing in it gets smaller, so a run could go on forever. A 'decreases' says what does", pred.name))
+	if g.pieces[piece].is_off || pred.body == nil do return "", cant_run(g, fmt.tprintf("the pred '%s' %s", pred.name, g.pieces[piece].why if g.pieces[piece].is_off else "has no body: a pred is 'name :: pred(parameters) -> type { expression }', and one with no braces is only a declaration for an axiom to talk about"))
 	return fmt.aprintf("ff_pred_%d_%s", piece, odin_name(name_in_file(pred.name))), true
 }
 

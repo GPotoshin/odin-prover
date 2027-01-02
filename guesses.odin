@@ -19,7 +19,7 @@ GUESSES := [?]proc(g: ^Guesses){
 	guess_from_clauses, guess_from_outer_loops, guess_unchanged, guess_ideas, guess_about_types, guess_about_numbers,
 	guess_so_far, guess_kept_element, guess_passed, guess_cut_off, guess_counted, guess_written, guess_returned,
 	guess_same_factor, guess_requires_for_rest, guess_both_ends, guess_same_answer, guess_right_for_rest, guess_calls,
-	guess_taken_apart, guess_rest_of_list, guess_in_progress, guess_same_difference, guess_from_condition,
+	guess_taken_apart, guess_rest_of_list, guess_in_progress, guess_same_difference, guess_from_condition, guess_rest_of_set,
 }
 
 // Most of them are clauses that somebody could have written, only that at(..., #loop) is what it was before the loop.
@@ -125,6 +125,14 @@ guess_about_types :: proc(g: ^Guesses) {
 	}
 }
 
+// Two numbers of different types can only be compared as exact ones, like an int with an index that is a u8.
+guess_ordered :: proc(g: ^Guesses, low, high: string) {
+	text := fmt.tprintf("%s <= %s", low, high)
+	guess(g, text)
+	for known in g.found do if verifier.candidates[known.candidate].text == text do return
+	guess(g, fmt.tprintf("Zahl(%s) <= Zahl(%s)", low, high))
+}
+
 guess_about_numbers :: proc(g: ^Guesses) {
 	for x in g.numbers {
 		if x != g.loop.header.name {
@@ -152,10 +160,10 @@ guess_about_numbers :: proc(g: ^Guesses) {
 		g.schema = .Multiple
 		if step := step_of(g.loop, x); step != "" do guess(g, fmt.tprintf("%s != 0 && %s %% %s == 0", step, x, step))
 		g.schema = .Ordered
-		for y in g.numbers do if x != y do guess(g, fmt.tprintf("%s <= %s", x, y))
+		for y in g.numbers do if x != y do guess_ordered(g, x, y)
 		if g.is_range && g.loop.index != "" {
-			guess(g, fmt.tprintf("%s <= %s", x, g.loop.index))
-			guess(g, fmt.tprintf("%s <= %s", g.loop.index, x))
+			guess_ordered(g, x, g.loop.index)
+			guess_ordered(g, g.loop.index, x)
 		}
 	}
 }
@@ -583,7 +591,8 @@ returned_after :: proc(loop: ^ast.Stmt) -> Returned_After {
 }
 
 result_after :: proc(returned: Returned_After, state: ^State) -> (result: ^Value, ok: bool) {
-	if returned.value == nil do return new_clone(named_result(verifier.theorem, state.env[:])), returned.is_known
+	if !returned.is_known do return
+	if returned.value == nil do return new_clone(named_result(verifier.theorem, state.env[:])), true
 	copy := state^
 	return new_clone(evaluate_returned(returned.value, &copy, verifier.theorem.result.type, false) or_return), true
 }
@@ -842,6 +851,25 @@ guess_rest_of_list :: proc(g: ^Guesses) {
 	}
 }
 
+// With 'requires bst(root, low, high)' a walk down the tree is always in a tree, only with other limits: exists low, high: int :: bst(x, low, high)
+guess_rest_of_set :: proc(g: ^Guesses) {
+	g.schema = .Rest_Of_Set
+	for set in known_sets(verifier.theorem) do for binding in g.changed do for i in 0..<len(set.children) {
+		pred := set.meanings[0]
+		if binding.value.kind != .Pointer || !is_into_heap(pred, i) || !changes_on_the_way(pred, i) do continue
+		args := make([]string, len(set.children))
+		limits: [dynamic]string
+		for argument, j in set.children {
+			args[j] = binding.name if j == i else text_of_node(argument)
+			if j == i || !changes_on_the_way(pred, j) do continue
+			args[j] = fmt.aprintf("%s_", pred.params[j])
+			append(&limits, fmt.aprintf("%s: %s", args[j], text_of_type_name(pred.types[j])))
+		}
+		rest := fmt.tprintf("%s(%s)", set.text, strings.join(args, ", "))
+		guess(g, rest if len(limits) == 0 else fmt.tprintf("exists %s :: %s", strings.join(limits[:], ", "), rest))
+	}
+}
+
 Partial_Call :: struct {
 	text, whole: string,
 	type: ^Type,
@@ -962,6 +990,8 @@ guess_from_condition :: proc(g: ^Guesses) {
 		low, high := plain_name(comparison.low), plain_name(comparison.high)
 		if slice.contains(g.numbers[:], low) && stays_the_same(comparison.high, g.changes) do guess(g, fmt.tprintf("%s <= %s", low, code_of(comparison.high)))
 		if slice.contains(g.numbers[:], high) && stays_the_same(comparison.low, g.changes) do guess(g, fmt.tprintf("%s <= %s", code_of(comparison.low), high))
+		if !comparison.is_included || !slice.contains(g.numbers[:], low) && !slice.contains(g.numbers[:], high) do continue
+		guess(g, fmt.tprintf("Zahl(%s) <= Zahl(%s) + 1", code_of(comparison.low), code_of(comparison.high))) // i <= n ends with i == n + 1
 	}
 }
 

@@ -57,3 +57,9 @@ last_index_byte :: contract {
 	ensures result >= 0 ==> forall i in result + 1..<len(s) :: s[i] != c
 	ensures result == -1 ==> forall i in 0..<len(s) :: s[i] != c
 }
+
+@(verify = "core:strings/strings.odin")
+is_ascii_space :: contract {
+	requires r >= 0
+	ensures result == (r == ' ' || '\t' <= r && r <= '\r')
+}

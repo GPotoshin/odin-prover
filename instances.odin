@@ -798,3 +798,148 @@ with_same_values :: proc(formula: Term) -> Term {
 	}
 	return result
 }
+
+Heaps :: struct {
+	pred: ^Pred,
+	all: [dynamic][]Term, // in the order of the columns of the pred
+	ages: [dynamic]u32,
+}
+Facts_About_Heaps :: struct { pred: ^Pred, facts: []Term }
+
+// The parts of a formula, also inside of its quantifiers, and the quantifiers that aren't inside of another one
+parts_and_questions :: proc(formula: Term) -> (parts, questions: [dynamic]Term) {
+	look_at :: proc(part: Term, parts, questions: ^[dynamic]Term, seen: ^map[Term]bool, is_inside := false) {
+		if seen[part] do return
+		seen[part] = true
+		append(parts, part)
+		if is_forall(part) && !is_inside do append(questions, part)
+		if ast_kind(part) == .QUANTIFIER_AST do look_at(body_of(part), parts, questions, seen, true)
+		else if is_application(part) do for other in arguments(part) do look_at(other, parts, questions, seen, is_inside)
+	}
+	seen: map[Term]bool
+	look_at(formula, &parts, &questions, &seen)
+	return
+}
+
+// What a pred over nodes is asked about, if it's in there
+heaps_of :: proc(found: []Heaps, term: Term) -> (heaps: ^Heaps, its: []Term) {
+	if !is_application(term) do return
+	for &one in found do if its := function_of(term); its == one.pred.closed_declaration || its == one.pred.open_declaration || its == one.pred.declaration {
+		all := arguments(term)
+		return &one, all[len(all) - len(one.pred.columns):]
+	}
+	return
+}
+
+// The heaps that a question is about. A pred that another one uses is asked about the same ones.
+find_heaps :: proc(parts: []Term) -> (found: [dynamic]Heaps, names: Term) {
+	names = true_formula
+	for pred in verifier.preds do if pred.is_set && pred.declaration != nil && !pred.failed && len(pred.columns) > 0 do append(&found, Heaps{pred = pred})
+	if len(found) == 0 do return
+	for part in parts do if heaps, its := heaps_of(found[:], part); heaps != nil && !slice.any_of_proc(its, is_open) {
+		is_new := true
+		for other in heaps.all do is_new &&= !slice.equal(other, its)
+		if is_new do append(&heaps.all, slice.clone(its))
+	}
+	// By the names of the columns
+	for &heaps in found do for &other in found do if other.pred != heaps.pred do for its in other.all {
+		mine := make([]Term, len(heaps.pred.columns))
+		has_all := true
+		for name, i in heaps.pred.columns {
+			at, is_there := slice.linear_search(other.pred.columns[:], name)
+			if is_there do mine[i] = its[at]
+			else do has_all = false
+		}
+		if !has_all do continue
+		is_new := true
+		for known in heaps.all do is_new &&= !slice.equal(known, mine)
+		if is_new do append(&heaps.all, mine)
+	}
+	// After an 'if' there is one in the heap too, and that can't be in a pattern. So it gets a name.
+	name_of: map[Term]Term
+	for &heaps in found do for heap in heaps.all {
+		append(&heaps.ages, age_of(heap))
+		for &column in heap do if !allowed_in_pattern(column) {
+			if column not_in name_of {
+				name_of[column] = fresh_constant("heap", sort_in(column))
+				names = and(names, equal(name_of[column], column))
+			}
+			column = name_of[column]
+		}
+	}
+	return
+}
+
+have_all :: proc(terms, variables: []Term) -> bool {
+	for variable in variables {
+		is_there := false
+		for term in terms do is_there ||= contains(term, variable)
+		if !is_there do return false
+	}
+	return true
+}
+
+facts_about_heaps :: proc(found: []Heaps) -> (facts: [dynamic]Term) {
+	for about in verifier.facts_about_heaps {
+		is_known := false
+		for heaps in found do if heaps.pred == about.pred && len(heaps.all) > 0 && len(heaps.all) <= MOST_HEAPS {
+			is_known = true
+			append(&facts, ..same_in_these_heaps(heaps)[:])
+		}
+		if !is_known do append(&facts, ..about.facts)
+	}
+	return
+}
+MOST_HEAPS :: 4
+
+/*
+After a write or a call a question is often about the new heap:
+
+	is there a limit with bst(y, limit) now?
+
+but all that is known is about the one from before, and mostly the answer is the same limit, maybe of another node that was at this place. So whatever
+bst(_, limit) was asked about in any heap is worth a try.
+
+If a pred hands on n - 1, like the height of a tree, then there is also the other direction: what is known about the children with n can be true for their
+parent with n + 1.
+*/
+with_older_heaps :: proc(formula: Term, found: []Heaps, questions: []Term) -> Term {
+	swaps: Swaps
+	for question in questions {
+		values := constants_for(question)
+		all := question
+		for i in 0..<z3.get_quantifier_num_patterns(z3_context, question) {
+			terms := terms_of_pattern(question, i, values)
+			if len(terms) != 1 do continue
+			heaps, its := heaps_of(found, terms[0])
+			if heaps == nil || len(heaps.all) > MOST_HEAPS do continue
+			args, variables := slice.clone(arguments(terms[0])), slice.clone_to_dynamic(values)
+			for &arg, j in args[:len(args) - len(its)] do if heap_pointer(heaps.pred.param_types[j]) && changes_on_the_way(heaps.pred, j) && !slice.contains(values, arg) {
+				arg = fresh_constant("any", sort_in(arg))
+				append(&variables, arg)
+			}
+			asked := arguments(terms[0])
+			for arg, j in asked[:len(asked) - len(its)] do if at, is_there := slice.linear_search(values, arg); is_there && sort_in(arg) == int_sort {
+				step := step_to_the_next(heaps.pred, j)
+				if step == 0 do continue
+				of_children: [dynamic]Term
+				for part in subterms(heaps.pred.formula) do if is_application(part) && slice.contains(slice.concatenate([][]^z3.Func_Decl{{heaps.pred.open_declaration}, {heaps.pred.closed_declaration}, {heaps.pred.declaration}}), function_of(part)) && !is_open(part) {
+					its := slice.clone(arguments(replaced(part, heaps.pred.parameters, asked)))
+					its[j] = arg
+					append(&of_children, apply(heaps.pred.closed_declaration, ..its))
+				}
+				if !have_all(of_children[:], values) || slice.any_of_proc(of_children[:], proc(a: Term) -> bool { return !allowed_in_pattern(a) }) do continue
+				next := slice.clone(values)
+				next[at] = sub(arg, int_const(step))
+				all = and(all, for_all(values, {pattern(..of_children[:])}, body_for(question, next)))
+			}
+			for other in heaps.all {
+				copy(args[len(args) - len(other):], other)
+				asked := apply(heaps.pred.closed_declaration, ..args)
+				if have_all({asked}, values) && allowed_in_pattern(asked) do all = and(all, for_all(variables[:], {pattern(asked)}, body_for(question, values)))
+			}
+		}
+		if all != question do swap(&swaps, question, all)
+	}
+	return swapped(formula, swaps)
+}

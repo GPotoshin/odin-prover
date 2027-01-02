@@ -38,6 +38,24 @@ def main(binary):
             **dict.fromkeys(valid, "proved"), **dict.fromkeys(invalid, "invalid")}
         assert sorted(m["theorem"] for m in report["messages"]) == sorted(invalid)
         assert check(0, *types, "-only:" + ",".join(valid))["proved"]
+        # A literal beside an exact number once switched the clause off, and the message still counted 20000 runs for it.
+        exact = check(1, "test/wrong/language/types/exact_elements")
+        assert {t["status"] for t in exact["theorems"]} == {"refuted"}, exact["counts"]
+        # A lemma that was only tried as a help is no news, and a budget that runs out says nothing about the truth.
+        helper = Path(work) / "helper.1prover"
+        helper.write_text("""package helper
+impossible :: lemma() { ensures exists k in 0..<4 :: k == 5 }
+@(abstract)
+seq :: func(n: Zahl) -> Real
+limit :: lemma() {
+	requires forall n: Zahl :: n >= 0 ==> seq(n) <= seq(n+1) && seq(n) <= 1
+	ensures exists x: Real :: (forall n: Zahl :: n >= 0 ==> seq(n) <= x) && (forall eps: Real :: eps > 0 ==> (exists n: Zahl :: n >= 0 && seq(n) > x-eps))
+}
+""")
+        open_one = check(1, helper, "-only:limit", "-budget:1s", "-disable:examples")
+        assert {m["theorem"] for m in open_one["messages"]} == {"limit"}
+        assert all("isn't always true" not in m["text"] for m in open_one["messages"] if m["kind"] == "STOPPED")
+        assert any(m["theorem"] == "impossible" and m["kind"] == "WRONG" for m in check(1, helper, "-only:impossible")["messages"])
         missing_type = Path(work) / "missing_type.1prover"
         missing_type.write_text("package missing_type\nbad :: pred(f: proc(x) -> bool) { f == f }\n")
         assert "procedure parameter" in json.dumps(check(1, missing_type)["messages"])
@@ -127,7 +145,9 @@ too_long :: proc(a: [5]u8) -> u8 { return a[0] }
         assert len(report["theorems"]) >= 54 and any("-timeout" in r.get("reason", "") for r in report["theorems"])
         assert list(verdicts.audit(verdicts.parse("test/advent", 1, 124, json.dumps(report), "")))
         assert list(verdicts.audit(verdicts.parse("test/advent", 1, 1, "", "")))
-        assert list(verdicts.audit(dict(unit="test/wrong", rows=[], error="")))
+        assert list(verdicts.audit(dict(unit="test/wrong", rows=[], error="", seconds=1, milliseconds=1000)))
+        held = dict(unit="test/advent", rows=[], error="", seconds=25, milliseconds=1000)
+        assert any("held its output" in e for e in verdicts.audit(held))
         rows = [dict(file="test/" + f, name="max", result="proved", notes=[]) for f in ("max.odin", "test.odin")]
         assert len(verdicts.parse("test", 0, 0, json.dumps(dict(theorems=rows)), "")["rows"]) == 2
     print("Reporting checks passed")

@@ -106,6 +106,7 @@ use_axiom :: proc(clause: Clause) -> (ok: bool) {
 			return true
 		}
 	}
+	for group in verifier.groups do if is_call(node) && group.name == node.text do return clause_error(clause.prop, "there is no lemma in '%s' for these types", name_in_file(group.name))
 	return clause_error(clause.prop, "only an axiom, or a lemma from above, can be used here, like in 'use forall x: int :: name(x)'")
 }
 
@@ -230,6 +231,13 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		b := evaluate_node(second, scope) or_return
 		if a.kind == .Bool && b.kind == .Bool do return bool_value(and(a.ast, b.ast)), true
 	}
+	if node.id == .Eq || node.id == .Neq do for side, i in node.children do if node.children[1-i].type == .Ident && node.children[1-i].text == "nil" && side.type == .Ident {
+		// What changes behind a pointer is a variable of the caller. So only its binding knows if the pointer is nil.
+		if _, is_one := variable_of_caller(scope, side.text); !is_one do continue
+		is_nil := lookup(scope.env, side.text).is_nil
+		if is_nil == nil do continue
+		return bool_value(is_nil if node.id == .Eq else not(is_nil)), true
+	}
 	if node.id != .None {
 		if comparison, is_one := compare_length(node, scope); is_one do return comparison, true
 		calculations := len(verifier.calculations)
@@ -266,8 +274,6 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		for sides, i in ([2][2]Value{{left, right}, {right, left}}) do if !ok && sides[1].kind == .Nil && (node.id == .Eq || node.id == .Neq) {
 			side := text_of_node(first(node) if i == 0 else last(node))
 			if sides[0].kind == .Slice do return {}, clause_error(node, "a clause can't ask if a slice is nil, but 'len(%s) == 0' works", side)
-			// If something behind a parameter changes, then that is a variable of the caller and never nil.
-			if _, is_one := variable_of_caller(scope, side); is_one do return bool_value(true_formula if node.id == .Neq else false_formula), true
 		}
 		if !ok do return {}, clause_error(node, "'%s' doesn't work here, '%s' is %s and '%s' is %s", node.text, text_of_node(first(node)), kind_of(left), text_of_node(last(node)), kind_of(right))
 		note_lost_rest(node, left, right, &value)
@@ -285,6 +291,11 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		value = evaluate_node(first(node), scope) or_return
 		index := evaluate_node(node.children[1], scope) or_return
 		elem := evaluate_node(last(node), scope) or_return
+		if is_list(value.type) && index.kind == .Int { // {..x[:i], e, ..x[i + 1:]}
+			rest := part_of_list(node, value, {add(index.ast, int_const(1)), nil}, scope) or_return
+			changed := or_error(list_of_values(value.type, {elem}, rest), node, "'%s' has no such elements", text_of_node(first(node))) or_return
+			return use_built_in("list_joined", node, {part_of_list(node, value, {nil, index.ast}, scope) or_return, changed}, scope)
+		}
 		if is_map(value) && value.kind == .Record {
 			key, is_key := as_key(index, value.type)
 			belongs, fits := coerce(elem, value.record.fields[BELONGS].type.element)
@@ -305,6 +316,7 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 	case .Struct: return evaluate_struct(node, scope)
 	case .Switch: return evaluate_switch(node, scope)
 	case .Forall, .Exists: return evaluate_quantifier(node, last(node), scope)
+	case .Function: return evaluate_function(node, scope)
 	case .Address: return or_error(pointer_to(evaluate_node(first(node), scope) or_return), node, "'&' only works on a struct or a union")
 	case .Behind:
 		if variable, is_one := variable_of_caller(scope, text_of_node(first(node))); is_one do return variable, true
@@ -334,7 +346,7 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		}
 		if slice.kind == .Array && slice.type.enumeration != nil do if position, is_key := position_in(slice.type, index); is_key do index = int_value(position)
 		is_bound := false
-		for variable in scope.bound do is_bound ||= variable.value.ast == index.ast
+		for variable in scope.bound do is_bound ||= variable.value.ast == index.ast || contains(index.ast, variable.value.ast)
 		if slice.kind == .String {
 			if byte, is_known := known_byte_at(slice, index.ast); is_known && !is_bound do return byte, true
 			byte, reads := byte_of(slice, index.ast, learned_from(scope.known))
@@ -343,7 +355,7 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		}
 		if (slice.kind != .Slice && slice.kind != .Map && slice.kind != .Array) || index.kind != .Int do return {}, clause_error(node, "the index doesn't work on these types")
 		if slice.type.element.kind == .Slice do return element_of(slice, index.ast), true
-		value = {type = slice.type.element, ast = element_at(slice.ast, index.ast)}
+		value = {type = slice.type.element, ast = element_in_table(slice.ast, index.ast) if !is_bound else element_at(slice.ast, index.ast)}
 		if slice.kind == .Map || slice.kind == .Array || slice.is_loose {
 			append(&verifier.applied, value.ast)
 			value = as_int(value)
@@ -382,7 +394,10 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		}
 		if heap_pointer(value.type) {
 			if t := heap_member(value, node.text); t != nil && t.kind != .Slice {
-				if field, available := heap_read(scope.env, value, node.text); available do return field, true
+				if field, available := heap_read(scope.env, value, node.text); available {
+					append(&verifier.applied, field.ast)
+					return field, true
+				}
 			}
 			return {}, clause_error(node, "a heap field needs a current heap, and a slice needs an index or len")
 		}
@@ -412,6 +427,7 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 		if ok do return
 		if n, is_number := number_of_type(verifier.type_names[node.text]); is_number do return untyped(int_const(i64(n))), true // $N
 		if value = constant(identifier_expression(node.text)); value.ast != nil do return value, true
+		if len(node.meanings) > 0 do return pred_as_value(node, scope)
 		if theorem := find_any_procedure(node.text); theorem != nil {
 			why: string
 			if value, why, ok = procedure_value(theorem); ok do return
@@ -423,7 +439,10 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 			names := make([]string, len(scope.theorem.results))
 			for result, i in scope.theorem.results do names[i] = result.name
 			clause_error(node, "'%s' isn't known here. The results are %s", node.text, strings.join(names, ", "))
-		} else if node.text in verifier.variables && scope.pred != nil do clause_error(node, "'%s' is a variable of the package, and a pred only knows its parameters. Give it one for that", name_in_file(node.text))
+		} else if node.text in verifier.variables && scope.pred != nil {
+			if scope.outer != nil && !scope.pred.recursive do return evaluate_node(node, scope.outer) // whoever uses the pred has it
+			clause_error(node, "'%s' is a variable of the package, and a pred that calls itself only knows its parameters. Give it one for that", name_in_file(node.text))
+		}
 		else do clause_error(node, "'%s' isn't known here%s", node.text, did_you_mean(node.text, names_bound(scope.bound[:]), names_bound(scope.env), {result_name}))
 		return
 	case .Func:
@@ -567,9 +586,10 @@ evaluate_as_written :: proc(node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok
 			if name := new_name_of(node.text); name != "" do return {}, clause_error(node, "'%s' is called '%s' now", node.text, name)
 			names: [dynamic]string
 			for list in ([3][]^Pred{verifier.preds[:], verifier.lemmas[:], verifier.axioms[:]}) do for pred in list {
-				if pred.name == node.text do return {}, clause_error(node, "'%s' can't be used here with %d parameters", node.text, len(node.children))
+				if pred.name == node.text do return {}, clause_error(node, "'%s' has '%s', and %d can't be given to that", node.text, strings.join(pred.params[:len(pred.params) - len(pred.lengths) - len(pred.columns)], ", "), len(node.children))
 				append(&names, pred.name)
 			}
+			if node.text == VISITS do return {}, clause_error(node, "visits() needs a recursive pred over nodes and a node, like visits(list(x), n)")
 			return {}, clause_error(node, "'%s' isn't known here%s", node.text, did_you_mean(node.text, names[:]))
 		}
 		if scope.result != nil do return scope.result^, true
@@ -606,7 +626,7 @@ evaluate_used :: proc(node: ^Ast_Node, used: ^Pred, scope: ^Scope) -> (value: Va
 		}
 		append(&params, Binding{name = used.params[i], value = param})
 	}
-	inner := Scope{theorem = scope.theorem, env = params[:], closed = scope.closed, outer = scope, known = scope.known}
+	inner := Scope{theorem = scope.theorem, env = with_ghosts(params[:], heap_in(scope.env)), closed = scope.closed, outer = scope, known = scope.known}
 	for member in members_with(verifier.theorem) do if used == member.lemma {
 		ways := ways_to_get_smaller(member)
 		if len(ways) == 0 do return {}, clause_error(node, "'%s' uses itself, but it has no number, list or tree that could get smaller", used.name)

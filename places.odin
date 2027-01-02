@@ -208,6 +208,51 @@ inside_of :: proc(place: Place, step: Step) -> Place {
 	return {variable = place.variable, path = path, is_new = place.is_new}
 }
 
+/*
+A pointer to a variable of the caller can be nil if the code or a clause asks for that, or if nil is its default value. Then its binding knows when
+it is, and only a comparison and a call that can get nil may use it without a proof that it isn't. Where nobody asks it is as if there was a
+'requires p != nil': a call has to give a variable.
+*/
+can_get_nil :: proc(theorem: ^Theorem, pointer: string, field: ^ast.Field) -> bool {
+	for clause in theorem.spec.clauses do if clause.type == .Requires && clause.prop != nil do for part in conjuncts_of_node(clause.prop) {
+		if part.id == .Neq && first(part).text == pointer && last(part).text == "nil" do return false
+	}
+	if field.default_value != nil && plain_name(field.default_value) == "nil" do return true
+	for clause in clauses_of(theorem) do if clause.prop != nil do for node in nodes_in(clause.prop) do if node.id == .Eq || node.id == .Neq {
+		if first(node).text == pointer && last(node).text == "nil" || first(node).text == "nil" && last(node).text == pointer do return true
+	}
+	names := make([dynamic]string, context.temp_allocator)
+	append(&names, pointer)
+	for i := 0; i < len(names); i += 1 {
+		for e in find_all(theorem.lit.body, ^ast.Binary_Expr) do if e.op.kind == .Cmp_Eq || e.op.kind == .Not_Eq {
+			if plain_name(e.left) == names[i] && plain_name(e.right) == "nil" || plain_name(e.left) == "nil" && plain_name(e.right) == names[i] do return true
+		}
+		rename :: proc(names: ^[dynamic]string, name: string, to, from: []^ast.Expr) { // q := p is the same pointer
+			for other, i in to do if i < len(from) && plain_name(from[i]) == name && !slice.contains(names[:], plain_name(other)) do append(names, plain_name(other))
+		}
+		for s in find_all(theorem.lit.body, ^ast.Value_Decl) do rename(&names, names[i], s.names, s.values)
+		for s in find_all(theorem.lit.body, ^ast.Assign_Stmt) do rename(&names, names[i], s.lhs, s.rhs)
+	}
+	return false
+}
+
+// Nothing if it isn't a pointer to a variable
+is_nil_here :: proc(state: ^State, pointer: string) -> Term {
+	known := lookup(state.env[:], pointer)
+	if known == nil do return nil
+	is_nil := known.is_nil
+	if place, is_other := known.value.special.(^Place); is_other && !known.is_of_caller && !place.is_name {
+		is_nil = state.env[place.variable].is_nil if place.variable >= 0 && len(place.path) == 0 else nil // q := p
+		if is_nil == nil do return false_formula // q := &x
+	}
+	if is_nil == nil || is_nil == false_formula do return is_nil
+	return false_formula if slice.contains(conjuncts(state.path)[:], not(is_nil)) else is_nil // the code can have asked already
+}
+
+must_not_be_nil :: proc(state: ^State, pointer: string, line: int) {
+	if is_nil := is_nil_here(state, pointer); is_nil != nil && is_nil != false_formula do has_to_hold(state, not(is_nil), line, fmt.tprintf("the pointer '%s' is nil", pointer))
+}
+
 has_index :: proc(path: []Step) -> bool { for step in path do if step.index != nil do return true; return false }
 
 // Is it a pointer to something that a variable has? p, &x and &a[i].x are, and what is behind it is at this place.
@@ -297,6 +342,7 @@ new_place :: proc(value: Value, state: ^State) -> Value {
 // Only for reading what is behind it, or for asking if it is nil
 evaluate_pointer :: proc(expression: ^ast.Expr, state: ^State) -> (value: Value, ok: bool) {
 	if place, is_place := pointed_at(expression, state); is_place && plain_name(expression) != "" && !is_variable_of_caller(plain_name(expression), state) {
+		must_not_be_nil(state, plain_name(expression), expression.pos.line)
 		value = value_there(state.env[:], &place, nil)
 		value.special = nil
 		return value, true

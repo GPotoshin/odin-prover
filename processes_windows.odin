@@ -128,9 +128,10 @@ end_now :: proc "contextless" (code: i32 = 0) -> ! {
 	for {}
 }
 
+hide_output :: proc() {} // a copied process has no console
+
 process_id :: proc() -> int { return int(windows.GetCurrentProcessId()) }
-parent_id :: proc() -> int { return 1 }
-is_orphan :: proc(parent: int) -> bool { return false } // see 'job'
+is_orphan :: proc() -> bool { return false } // see 'job'
 
 write_all :: proc(pipe: Pipe, bytes: []byte) {
 	bytes := bytes

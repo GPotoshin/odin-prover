@@ -1,0 +1,34 @@
+package limits
+
+// The axiom needs is_cauchy, and nobody gets a limit without it.
+
+alternating :: func(n: Nat) -> Real { 1 if n % 2 == 0 else -1 }
+
+alternating_has_one_wrong :: lemma() {
+	ensures exists limit: Real :: tends_to(alternating, limit)
+	proof { use cauchy_has_limit(alternating) }
+}
+
+anything_wrong :: lemma() {
+	ensures 1 == 2
+	proof { use cauchy_has_limit(alternating) }
+}
+
+for_all_wrong :: lemma() {
+	ensures 1 == 2
+	proof { use forall x: Real :: cauchy_has_limit(func(n: Nat) -> Real { x * n }) }
+}
+
+grows_wrong :: lemma() {
+	ensures forall x: Real :: exists limit: Real :: tends_to(func(n: Nat) -> Real { x * n }, limit)
+	proof { use forall x: Real :: cauchy_has_limit(func(n: Nat) -> Real { x * n }) }
+}
+
+// Without a 'use' nobody knows about it.
+without_use_wrong :: lemma(f: proc(n: Nat) -> Real) {
+	requires is_cauchy(f)
+	ensures exists limit: Real :: tends_to(f, limit)
+}
+
+// It goes to 0.
+harmonic_wrong :: lemma() { ensures tends_to(func(n: Nat) -> Real { 1 / (n + 1) }, 1) }

@@ -4,7 +4,7 @@ What was in the way with `core:`, and what still is. What is proved is in the [R
 
 ## Trusted
 
-14 contracts are believed and not proved. Whoever uses them gets a note.
+26 contracts are believed and not proved. Whoever uses them gets a note.
 
 | | Why |
 |---|---|
@@ -13,21 +13,22 @@ What was in the way with `core:`, and what still is. What is proved is in the [R
 | `math/rand`: `int_max`, `int_range` | random numbers |
 | `slice`: `swap`, `sort`, `sort_by_runtime`, `sort_by_constant` | `swap` copies memory, and the sorts call it with a pointer to any type |
 | `strings`: `index_byte`, `last_index_byte` | SIMD |
+| `encoding/endian`: the twelve `unchecked_get_*` and `unchecked_put_*` | they read and write numbers through a pointer to the bytes. `get_*` and `put_*` are proved with them |
 
 ## Not possible yet
 
-Tried again on 1 January 2027:
+Tried again on 1 January 2027, after the changes of that day:
 
 | Procedure | What 1prover says |
 |---|---|
-| `math`: `floor_div`, `gcd`, `lcm` | `'!=' on these types isn't supported`. They are for any type of integers (`where`), and have to be proved for each |
-| `strings.rune_count`, `index` and others | a procedure of another package that has no contract yet |
-| `bytes.is_ascii_space` | `utf8.RUNE_SELF` is a constant of another package |
-| `math/bits.from_be_u16` and the others | `byte_swap` |
+| `math`: `gcd`, `lcm` | `'abs' on these types isn't supported`. They are for any type of integers, and only the signed ones have a `-x` |
 | `compress/deflate.compress_gzip_bound` | `size_of` of a struct with flags |
-| `compress/shoco.decompress_bound`, `bytes.Buffer` | a slice in a struct |
+| `strings.rune_count`, `index` and others | a procedure of another package that has no contract yet |
+| `bytes.buffer_write`: what is in the buffer | the contract only says how long it is |
+| `strconv.parse_i64` and the others that read a number | nobody has written a contract |
 
-These were on that list and are proved now: `rotate_left`, `bitfield_extract_u64`,
+These were on that list and are proved now: `floor_div` for every type of integers, `is_ascii_space`, the procedures of
+`bytes.Buffer`, `from_be_u16` and its relatives, `rotate_left`, `bitfield_extract_u64`,
 `bitfield_insert_u32` and, since, `bitfield_extract_u128`, `bitfield_insert_u128` and
 `bitfield_insert_i128` in `math/bits`, plus `rough_sqrt` in `diff` and `rounded_integer` in
 `strconv/decimal`. The last two on 1 January, and what they needed is the same in both: the loop

@@ -1,7 +1,12 @@
 package arrays
 
 // @Verif ensures len(result) == len(a) && forall i in 0..<len(a) :: result[i] == a[i]
-same_wrong :: proc(a: []int) -> []int { return a }
+same :: proc(a: []int) -> []int { return a }
+
+// But it isn't a copy.
+// @Verif requires len(a) > 0
+// @Verif ensures a[0] == old(a[0])
+same_wrong :: proc(a: []int) { b := same(a); b[0] = 7 }
 
 // @Verif requires is_disjoint(to, from) && len(to) == len(from)
 // @Verif ensures forall i in 0..<len(to) :: to[i] == from[i] + 1
@@ -15,7 +20,7 @@ set :: proc(p: ^int, a: []int) { p^ = 7 }
 // @Verif ensures result == 0
 by_result_wrong :: proc() -> int {
 	a: [100]int
-	b := same_wrong(a[:])
+	b := same(a[:])
 	b[0] = 5
 	return a[0]
 }
@@ -23,14 +28,14 @@ by_result_wrong :: proc() -> int {
 // @Verif ensures len(result) == 100 && result[0] == 0
 gone_wrong :: proc() -> []int {
 	a: [100]int
-	return same_wrong(a[:])
+	return same(a[:])
 }
 
 // @Verif ensures len(result) == 50 && result[0] == 0
 gone_part_wrong :: proc() -> []int {
 	a: [100]int
 	b := a[:]
-	return same_wrong(b[50:])
+	return same(b[50:])
 }
 
 // @Verif ensures false

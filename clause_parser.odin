@@ -130,7 +130,7 @@ syntax_error :: proc(parser: ^Clause_Parser, expected: string) -> (ok: bool) {
 parse_expression :: proc(parser: ^Clause_Parser, min_prec: int = 0) -> (left: ^Ast_Node, ok: bool) {
 	left = parse_operand(parser) or_return
 	for parser.op != .None && precedence(parser.op) >= min_prec {
-		if parser.op == .In && is_range_ahead(parser^) {
+		if is_out := parser.op == .Not_In; (parser.op == .In || is_out) && is_range_ahead(parser^) {
 			advance_token(parser)
 			low := parse_expression(parser, precedence(.Plus)) or_return
 			op: Node_Id = .Leq if parser.text == "..=" else .Less
@@ -138,6 +138,7 @@ parse_expression :: proc(parser: ^Clause_Parser, min_prec: int = 0) -> (left: ^A
 			high := parse_expression(parser, precedence(.Plus)) or_return
 			left = join_nodes(.And, join_nodes(.Leq, low, left), join_nodes(op, left, high))
 			left.traversal_flags += {.Range}
+			if is_out do left = opposite_of(left)
 			continue
 		}
 		node := new_node(parser, .Func if precedence(parser.op) >= precedence(.Plus) else .Rel)
@@ -345,6 +346,7 @@ parse_primary :: proc(parser: ^Clause_Parser) -> (node: ^Ast_Node, ok: bool) {
 	case scanner.Ident:
 		if parser.text == "forall" || parser.text == "exists" do return parse_forall(parser)
 		if parser.text == "switch" do return parse_switch(parser)
+		if (parser.text == "func" || parser.text == "pred") && next_text(parser^) == "(" do return parse_function(parser)
 		node = new_node(parser, .Ident)
 		line := current_line(parser)
 		advance_token(parser)
@@ -404,6 +406,7 @@ parse_lets :: proc(parser: ^Clause_Parser, params: []string, lets: ^[dynamic]^As
 		advance_token(parser)
 		append(&let.children, parse_expression(parser) or_return)
 		append(lets, let)
+		for accept_token(parser, ";") do continue
 	}
 	return true
 }
@@ -441,7 +444,7 @@ with_value :: proc(node: ^Ast_Node, name: string, value: ^Ast_Node) -> ^Ast_Node
 names_bound_by :: proc(node: ^Ast_Node) -> []string {
 	names := make([dynamic]string, context.temp_allocator)
 	#partial switch node.type {
-	case .Forall, .Exists: for var in variables_of(node) do append(&names, var.text)
+	case .Forall, .Exists, .Function: for var in variables_of(node) do append(&names, var.text)
 	case .Let:             append(&names, node.text)
 	case .Switch:          if first(node).id == .In do append(&names, first(first(node)).text)
 	}
@@ -505,6 +508,18 @@ index_of_closing :: proc(text: string) -> int {
 		if depth == 0 do return i
 	}
 	return -1
+}
+
+// func(n: Nat) -> Real { 1 / (n + 1) } or pred(x: int) { x > y } where a procedure is wanted
+parse_function :: proc(parser: ^Clause_Parser) -> (node: ^Ast_Node, ok: bool) {
+	node = new_node(parser, .Function)
+	type := parse_procedure_type(parser, &node.children, is_pred = parser.text == "pred") or_return
+	expect_token(parser, "{") or_return
+	accept_token(parser, "return")
+	append(&node.children, parse_expression(parser) or_return)
+	node.type_name = type.arguments[len(type.arguments)-1]
+	for &var, i in variables_of(node) do var.type_name = type.arguments[i]
+	return node, expect_token(parser, "}")
 }
 
 parse_forall :: proc(parser: ^Clause_Parser) -> (node: ^Ast_Node, ok: bool) {
@@ -687,7 +702,13 @@ parse_pred :: proc(parser: ^Clause_Parser, keyword := "pred") -> (pred: ^Pred, o
 			append(&pred.params, parser.text)
 			append(&pred.types, Type_Name{is_constant = is_constant})
 			expect_identifier(parser, "a parameter name") or_return
-			if parser.tok == ':' {
+			if accept_token(parser, ":=") {
+				value := parse_expression(parser) or_return
+				type := &pred.types[len(pred.types)-1]
+				type.name = "int" if value.type == .Int else "bool" if value.text == "true" || value.text == "false" else ""
+				if type.name == "" do return {}, syntax_error(parser, fmt.tprintf("a type for '%s', like '%s: Real = 0.5'", pred.params[len(pred.params)-1], pred.params[len(pred.params)-1]))
+				pred.defaults[len(pred.params)-1] = value
+			} else if parser.tok == ':' {
 				advance_token(parser)
 				type := parse_type_name(parser) or_return
 				#reverse for &other in pred.types {
@@ -696,7 +717,9 @@ parse_pred :: proc(parser: ^Clause_Parser, keyword := "pred") -> (pred: ^Pred, o
 					other = type
 					pred.is_polymorphic ||= is_polymorphic(type)
 				}
+				if accept_token(parser, "=") do pred.defaults[len(pred.params)-1] = parse_expression(parser) or_return
 			}
+			if len(pred.params)-1 not_in pred.defaults && len(pred.defaults) > 0 do return {}, syntax_error(parser, "a value for this parameter too, because the one before it has one")
 			accept_token(parser, ",") or_break
 		}
 		for type, i in pred.types do if type.name == "" && !type.is_procedure {
@@ -789,26 +812,29 @@ definition_error :: proc(pred: ^Pred, format: string, arguments: ..any) -> (ok: 
 // { use name(...) assert expr if expr { ... } else { ... } }: hints as in the lemma itself, but what is in an 'if' is only about its case. So each
 // of them becomes 'case ==> hint', and nothing can leave its case.
 parse_proof :: proc(parser: ^Clause_Parser, pred: ^Pred, lets: ^[dynamic]^Ast_Node, in_case: ^Ast_Node) -> (ok: bool) {
+	if accept_token(parser, "if") { // the one of an 'else if'
+		outer := parser.in_header
+		parser.in_header = true
+		condition, is_right := parse_expression(parser)
+		parser.in_header = outer
+		if !is_right do return false
+		condition = replace_lets(condition, lets[:])
+		parse_proof(parser, pred, lets, join_nodes(.And, copy_of_tree(in_case), copy_of_tree(condition))) or_return
+		return !accept_token(parser, "else") || parse_proof(parser, pred, lets, join_nodes(.And, copy_of_tree(in_case), opposite_of(copy_of_tree(condition))))
+	}
 	expect_token(parser, "{") or_return
 	depth := len(lets)
 	defer resize(lets, depth) // a name in an 'if' ends with it
 	for parser.text != "}" {
+		if accept_token(parser, ";") do continue
+		known := len(lets)
 		parse_lets(parser, pred.params[:], lets) or_return
+		// What gets a name in a proof is worth a try where the lemma says that there is something.
+		for let, i in lets[known:] do append(&pred.hints, Clause{type = .Witness, line = let.line, text = let.text, prop = replace_lets(first(let), lets[:known + i])})
 		if parser.text == "}" do break
-		if accept_token(parser, "if") {
-			outer := parser.in_header
-			parser.in_header = true
-			condition, is_right := parse_expression(parser)
-			parser.in_header = outer
-			if !is_right do return false
-			condition = replace_lets(condition, lets[:])
-			parse_proof(parser, pred, lets, join_nodes(.And, copy_of_tree(in_case), copy_of_tree(condition))) or_return
-			if !accept_token(parser, "else") do continue
-			if parser.text != "if" {
-				parse_proof(parser, pred, lets, join_nodes(.And, copy_of_tree(in_case), opposite_of(copy_of_tree(condition)))) or_return
-				continue
-			}
-			return syntax_error(parser, "'{'. An 'if' can be in the braces of the 'else'")
+		if parser.text == "if" {
+			parse_proof(parser, pred, lets, in_case) or_return
+			continue
 		}
 		start, line := parser.pos, current_line(parser)
 		type, is_clause := clause_type(parser)
@@ -902,11 +928,15 @@ parse_ghost :: proc(parser: ^Clause_Parser, clause: ^Clause) -> (value: ^Ast_Nod
 	expect_identifier(parser, "the name of a ghost variable") or_return
 	op := parser.op
 	switch {
-	case parser.text == ":":
+	case parser.text == ":": // m: Zahl = 0
 		advance_token(parser)
-		variable = {name = clause.target, place = name}
-		variable.type = parse_type_name(parser) or_return
-		return nil, variable, true
+		place := new_node(parser, .Func)
+		type := parse_type_name(parser) or_return
+		if parser.tok != '=' || parser.op != .None || !is_just_a_name(type) do return {}, {}, syntax_error(parser, "'name := value'")
+		advance_token(parser)
+		clause.is_new, place.text = true, type.name
+		append(&place.children, parse_expression(parser) or_return)
+		return place, {}, true
 	case parser.text == ":=": clause.is_new = true
 	case parser.tok == '=' && op == .None:
 	case op == .Plus || op == .Minus || op == .Times:
@@ -920,7 +950,23 @@ parse_ghost :: proc(parser: ^Clause_Parser, clause: ^Clause) -> (value: ^Ast_Nod
 	return value, variable, true
 }
 
-names_of_ghosts :: proc(parser: ^Clause_Parser) -> (names: []string, is_list: bool) {
+// a, b: type
+declares_ghosts :: proc(parser: ^Clause_Parser, spec: ^Spec, start: int, is_fixed := false) -> (are_declared, ok: bool) {
+	before := parser^
+	place := new_node(parser, .Ident)
+	names, is_list := names_of_ghosts(parser, ":", least = 1)
+	if !is_list do return false, true
+	type := parse_type_name(parser) or_return
+	if parser.tok == '=' && parser.op == .None {
+		parser^ = before
+		return false, true
+	}
+	text := parsed_text(parser, start) or_return
+	for name in names do append(&spec.ghosts, Ghost_Variable{name = name, place = place, type = type, text = text, is_fixed = is_fixed})
+	return true, true
+}
+
+names_of_ghosts :: proc(parser: ^Clause_Parser, until: string, least := 2) -> (names: []string, is_list: bool) {
 	ahead := parser^
 	found: [dynamic]string
 	for ahead.tok == scanner.Ident {
@@ -929,7 +975,7 @@ names_of_ghosts :: proc(parser: ^Clause_Parser) -> (names: []string, is_list: bo
 		if ahead.text != "," do break
 		advance_token(&ahead)
 	}
-	if len(found) < 2 || ahead.text != ":=" do return
+	if len(found) < least || ahead.text != until do return
 	advance_token(&ahead)
 	parser^ = ahead
 	return found[:], true
@@ -979,12 +1025,13 @@ parse_type_name :: proc(parser: ^Clause_Parser) -> (type: Type_Name, ok: bool) {
 	return type, expect_token(parser, ")")
 }
 
-parse_procedure_type :: proc(parser: ^Clause_Parser) -> (type: Type_Name, ok: bool) {
+parse_procedure_type :: proc(parser: ^Clause_Parser, names: ^[dynamic]^Ast_Node = nil, is_pred := false) -> (type: Type_Name, ok: bool) {
 	advance_token(parser)
 	expect_token(parser, "(") or_return
 	arguments: [dynamic]Type_Name
 	first := 0
 	for parser.tok != ')' {
+		if names != nil do append(names, new_node(parser, .Var))
 		expect_identifier(parser, "a parameter name") or_return
 		append(&arguments, Type_Name{})
 		if accept_token(parser, ":") {
@@ -996,8 +1043,11 @@ parse_procedure_type :: proc(parser: ^Clause_Parser) -> (type: Type_Name, ok: bo
 	}
 	if first != len(arguments) do return {}, syntax_error(parser, "a type for every procedure parameter, like 'proc(a, b: int) -> bool'")
 	expect_token(parser, ")") or_return
-	expect_token(parser, "->") or_return
-	append(&arguments, parse_type_name(parser) or_return)
+	if is_pred do append(&arguments, Type_Name{name = "bool"})
+	else {
+		expect_token(parser, "->") or_return
+		append(&arguments, parse_type_name(parser) or_return)
+	}
 	return {name = "proc", is_procedure = true, arguments = arguments[:]}, true
 }
 
@@ -1035,7 +1085,7 @@ definition_type :: proc(parser: Clause_Parser) -> string {
 	if parser.text != "::" do return ""
 	advance_token(&parser)
 	switch parser.text {
-	case "pred", "func", "type", "axiom", "lemma": return parser.text
+	case "pred", "func", "type", "axiom", "lemma", "proc": return parser.text
 	case "map", "^", "[": return "type"
 	case "struct", "enum", "union": return "Odin"
 	}
@@ -1154,6 +1204,9 @@ parse_definition :: proc(parser: ^Clause_Parser, spec: ^Spec, kind: string) -> (
 		type := parse_odin_type(parser) or_return
 		type.text = parsed_text(parser, start) or_return
 		append(&spec.types, type)
+	case "proc":
+		for parser.text != "proc" do advance_token(parser)
+		return syntax_error(parser, "pred, func, lemma, axiom or contract, because code belongs into an .odin file")
 	case "type":
 		type := parse_type_definition(parser) or_return
 		type.text = parsed_text(parser, start) or_return
@@ -1205,15 +1258,14 @@ parse_clause :: proc(parser: ^Clause_Parser, spec: ^Spec) -> (ok: bool) {
 		clause.target = parser.text
 		expect_identifier(parser, "a name") or_return
 	case .Witness:
+		if declares_ghosts(parser, spec, start, is_fixed = true) or_return do return true
 		variable: Ghost_Variable
 		clause.prop, variable = parse_ghost(parser, &clause) or_return
-		if clause.prop != nil do return syntax_error(parser, "'witness name: type'. It stays what it is, and 'ghost' is for what changes")
-		variable.text, variable.is_fixed = parsed_text(parser, start) or_return, true
-		append(&spec.ghosts, variable)
-		return true
+		return syntax_error(parser, "'witness name: type'. It stays what it is, and 'ghost' is for what changes")
 	case .Ghost:
+		if declares_ghosts(parser, spec, start) or_return do return true
 		variable: Ghost_Variable
-		if names, is_list := names_of_ghosts(parser); is_list { // a, b := x, y
+		if names, is_list := names_of_ghosts(parser, ":="); is_list { // a, b := x, y
 			for name, i in names {
 				if i > 0 do expect_token(parser, ",") or_return
 				one, from := clause, parser.pos
@@ -1225,11 +1277,6 @@ parse_clause :: proc(parser: ^Clause_Parser, spec: ^Spec) -> (ok: bool) {
 			return true
 		}
 		clause.prop, variable = parse_ghost(parser, &clause) or_return
-		if clause.prop == nil {
-			variable.text = parsed_text(parser, start) or_return
-			append(&spec.ghosts, variable)
-			return true
-		}
 	case: clause.prop = parse_whole_clause(parser) or_return
 	}
 	clause.text = parsed_text(parser, start) or_return

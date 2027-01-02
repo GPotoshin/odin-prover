@@ -1,0 +1,28 @@
+package funcs_without_names
+
+// A func or a pred without a name is a procedure that can use what is around it. For each x it is another one.
+
+twice :: func(f: proc(n: Nat) -> Real, n: Nat) -> Real { f(n) * 2 }
+
+sum_to :: func(f: proc(n: Nat) -> Real, n: Nat) -> Real { 0 if n == 0 else sum_to(f, n - 1) + f(n - 1) }
+
+has :: pred(a: []int, n: int, wanted: proc(x: int) -> bool) { exists i in 0..<n :: wanted(a[i]) }
+
+with_a_parameter :: lemma(x: Real) { ensures twice(func(n: Nat) -> Real { x + n }, 3) == 2 * x + 6 }
+
+under_a_forall :: lemma() { ensures forall x: Real :: twice(func(n: Nat) -> Real { x + n }, 3) == 2 * x + 6 }
+
+// sum_to doesn't know which one it gets, only what it returns
+constant_sum :: lemma(x: Real, n: Nat) { ensures sum_to(func(k: Nat) -> Real { x }, n) == n * x }
+
+same_sum :: lemma(x, y: Real, n: Nat) {
+	requires x == y
+	ensures sum_to(func(k: Nat) -> Real { x * k }, n) == sum_to(func(k: Nat) -> Real { y * k }, n)
+}
+
+one_inside_another :: lemma(x: Real) { ensures twice(func(n: Nat) -> Real { twice(func(k: Nat) -> Real { k + n + x }, 1) }, 2) == 12 + 4 * x }
+
+with_a_pred :: lemma(a: []int, n, limit: int) {
+	requires 0 <= n && n < len(a) && a[n] > limit
+	ensures has(a, n + 1, pred(x: int) { x > limit })
+}

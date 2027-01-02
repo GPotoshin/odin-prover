@@ -298,3 +298,53 @@ bitfield_insert_i128 :: contract {
 	requires bits < 128 && offset + bits <= 128
 	ensures result == (base &~ ((1 << bits - 1) << offset)) | ((insert & (1 << bits - 1)) << offset)
 }
+
+// The order of the bytes: from big endian to the one of this machine, and back.
+
+@(verify = "core:math/bits/bits.odin")
+from_be_u16 :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_be_u32 :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_be_u64 :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_be_uint :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_le_u16 :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_le_u32 :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_le_u64 :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+from_le_uint :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_be_u16 :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_be_u32 :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_be_u64 :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_be_uint :: contract { ensures result == (i if ODIN_ENDIAN == .Big else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_le_u16 :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_le_u32 :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_le_u64 :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }
+
+@(verify = "core:math/bits/bits.odin")
+to_le_uint :: contract { ensures result == (i if ODIN_ENDIAN == .Little else byte_swap(i)) }

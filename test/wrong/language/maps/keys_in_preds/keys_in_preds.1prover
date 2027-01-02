@@ -1,0 +1,18 @@
+package keys_in_preds
+
+has_zero_wrong :: lemma(m: map[int]int) {
+	ensures 0 in m
+}
+
+all_positive :: pred(m: map[int]int) { forall k: int :: k in m ==> m[k] > 0 }
+
+one_more_wrong :: lemma(m: map[int]int, k, x: int) {
+	requires all_positive(m)
+	ensures all_positive(m[k := x])
+}
+
+// A run has to find the name in the clause.
+by_name_wrong :: lemma(m: map[string]int) {
+	requires "a name" in m
+	ensures m["a name"] == 2
+}

@@ -68,3 +68,29 @@ list_rest :: func(x: ^List_Of($T), i: Zahl) -> ^List_Of(T) { x if x == nil || i 
 list_front :: func(x: ^List_Of($T), i: Zahl) -> ^List_Of(T) { nil if x == nil || i <= 0 else {x.first, ..list_front(x.rest, i - 1)} }
 
 list_joined :: func(x, y: ^List_Of($T)) -> ^List_Of(T) { y if x == nil else {x.first, ..list_joined(x.rest, y)} }
+
+// A sequence is any procedure or func that gets a Nat. With x from around it: tends_to(func(n: Nat) -> Real { x / (n + 1) }, 0)
+@(opaque)
+tends_to :: pred(f: proc(n: Nat) -> Real, limit: Real) { forall distance: Real :: distance > 0 ==> gets_near(f, limit, distance) }
+
+@(opaque)
+is_cauchy :: pred(f: proc(n: Nat) -> Real) { forall distance: Real :: distance > 0 ==> gets_together(f, distance) }
+
+@(opaque)
+gets_near :: pred(f: proc(n: Nat) -> Real, limit, distance: Real) { exists first: Nat :: stays_near(f, limit, distance, first) }
+
+@(opaque)
+stays_near :: pred(f: proc(n: Nat) -> Real, limit, distance: Real, first: Nat) { forall n: Nat :: n >= first ==> abs(f(n) - limit) < distance }
+
+@(opaque)
+gets_together :: pred(f: proc(n: Nat) -> Real, distance: Real) { exists first: Nat :: stays_together(f, distance, first) }
+
+@(opaque)
+stays_together :: pred(f: proc(n: Nat) -> Real, distance: Real, first: Nat) { forall n, m: Nat :: n >= first && m >= first ==> abs(f(n) - f(m)) < distance }
+
+// The real numbers have no gaps. That doesn't follow from how they are added, multiplied and compared, so it is an axiom. Only 'use' knows about it, and
+// whatever relies on it says so.
+cauchy_has_limit :: axiom(f: proc(n: Nat) -> Real) {
+	requires is_cauchy(f)
+	ensures exists limit: Real :: tends_to(f, limit)
+}

@@ -48,7 +48,7 @@ evaluate_measure :: proc(list: ^Ast_Node, scope: ^Scope) -> (measure: []Term, ok
 		}
 		value := evaluate_node(node, scope) or_return
 		if value.kind == .Bool do for pred in verifier.preds do if pred.is_set && is_application(value.ast) && (function_of(value.ast) == pred.open_declaration || function_of(value.ast) == pred.closed_declaration) {
-			value = int_value(apply(pred.steps, ..arguments(value.ast)))
+			value = int_value(least_steps(pred, arguments(value.ast)) if .Least in node.traversal_flags else apply(pred.steps, ..arguments(value.ast)))
 		}
 		#partial switch value.kind {
 		case .Int:     append(&values, value.ast)

@@ -203,6 +203,7 @@ after_writes :: proc(state: ^State, before: Value, at: Region, regions: []Region
 		}
 		part := as_slice(there)
 		new := fresh(state, name, part.type, part.len)
+		verifier.has_frames = true
 		assume_same_outside(state, new.ast, part.ast, region.low, region.high)
 		after = with_change(after, region.path, {type = there.type, ast = new.ast, len = there.len})
 	}

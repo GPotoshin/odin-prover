@@ -70,7 +70,7 @@ is_line_of :: proc(lines, line: string) -> bool {
 has_automatic_lemmas :: proc() -> bool {
 	theorem := verifier.theorem
 	for induction in verifier.inductions do if induction.by != nil do return true
-	if len(verifier.axioms) > 0 && !theorem.in_clauses do return true
+	if !theorem.in_clauses do for axiom in verifier.axioms do if !is_about_procedures(axiom) do return true
 	for lemma in verifier.lemma_theorems do if may_find(theorem, lemma) do return true
 	return false
 }
@@ -97,7 +97,7 @@ find_automatic_lemmas :: proc(check: ^Check, variant: int) {
 		find_instances(check^)
 		return
 	}
-	if !theorem.in_clauses do for axiom in verifier.axioms do add_automatic_lemma(axiom, fmt.aprintf("axiom %s", axiom.name), check^)
+	if !theorem.in_clauses do for axiom in verifier.axioms do if !is_about_procedures(axiom) do add_automatic_lemma(axiom, fmt.aprintf("axiom %s", axiom.name), check^)
 	for used in verifier.lemma_theorems do if may_find(theorem, used) do add_automatic_lemma(used.lemma, used.key, check^)
 	by := induction_of(check^).by
 	if by == nil || variant == WITH_ONE_LESS do return
@@ -115,12 +115,22 @@ find_automatic_lemmas :: proc(check: ^Check, variant: int) {
 		general: [dynamic]Term
 		is_found_by_terms := false
 		slices, has_slices := slices_for(lemma, check)
-		for env in slices do for is_open in ([2]bool{false, true}) {
-			scope := Scope{theorem = verifier.theorem, env = env, may_use = true, closed = !is_open && !has_slices}
+		heaps := [3][]Binding{slice.clone(heap_in(check.locals)), heap_in(check.locals), heap_in(verifier.entry)}
+		every_heap: [dynamic]Term
+		for &column in heaps[0] {
+			column.value.ast = fresh_constant("heap", sort_in(column.value.ast))
+			append(&every_heap, column.value.ast)
+		}
+		is_for_all_of_them := false
+		for heap, i in heaps[:3 if is_about_heap(lemma) else 1] do if !is_for_all_of_them do for env in slices do for is_open in ([2]bool{false, true}) {
+			scope := Scope{theorem = verifier.theorem, env = with_ghosts(env, heap), may_use = true, closed = !is_open && !has_slices}
 			verifier.has_open_patterns = is_open
 			all := for_all_parameters(lemma, use)
-			if says, ok := evaluate_quantifier(all, last(all), &scope); ok do add_once(&general, says.ast)
+			verifier.every_heap = every_heap[:] if i == 0 else nil
+			says := evaluate_quantifier(all, last(all), &scope) or_continue
+			add_once(&general, says.ast)
 			is_found_by_terms ||= verifier.has_good_pattern
+			is_for_all_of_them ||= is_open && i == 0
 		}
 		verifier.has_open_patterns = false
 		if !is_found_by_terms || verifier.theorem.lemma != nil do if says := with_variables(lemma, check, is_found_by_terms); says != nil do add(name, says)
@@ -208,7 +218,7 @@ with_variables :: proc(lemma: ^Pred, check: Check, only_numbers: bool) -> Term {
 		if ways == 0 || ways > MAX_WAYS do return nil
 	}
 	all := true_formula
-	scope := Scope{theorem = verifier.theorem, env = known.values[:], may_use = true}
+	scope := Scope{theorem = verifier.theorem, env = with_ghosts(known.values[:], heap_in(check.locals)), may_use = true}
 	for way in 0..<ways {
 		names := make([]string, len(fitting))
 		rest := way

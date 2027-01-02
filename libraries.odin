@@ -167,6 +167,14 @@ line_of_error :: proc(error: string) -> int {
 	return original_line(error[:open], strconv.parse_int(error[open+1:open+1+max(strings.index_byte(error[open+1:], ':'), 0)]) or_else 0)
 }
 
+// Somebody can pass a procedure that stops. That says nothing about the one that calls it.
+is_in_its_code :: proc(theorem: ^Theorem, line: int) -> bool {
+	is_inside :: proc(theorem: ^Theorem, line: int) -> bool { return line_of(theorem) <= line && line <= theorem.lit.end.line }
+	if theorem.lit == nil || is_inside(theorem, line) do return true
+	for list in ([][]^Theorem{verifier.procs, verifier.helpers}) do for other in list do if !theorem.runs[other] && is_inside(other, line) do return false
+	return true
+}
+
 // The line in the text of the package for one in a generated file
 original_line :: proc(path: string, line: int) -> int {
 	if file := file_in(path); file != nil && len(file.spans) > 0 {
@@ -287,10 +295,12 @@ write_library :: proc(folder: string, source: ^Source_File, files: []^Odin_File,
 	for file in SUPPORT do write(&written, folder, fmt.aprintf("%s/%s", directory, file[0]), without_part(strings.replace(file[1], "package support", "package " + LIBRARY_PACKAGE, 1) or_else ""))
 	strings.write_string(&text, strings.to_string(g.extra))
 	for ghost in verifier.ghosts do fmt.sbprintf(&text, "%s: %s\n", ghost.name, code_of_type_name(ghost.type, nil))
-	// The letters that the code looks for
+	// The letters and texts that the code and the clauses look for
 	letters: [dynamic]string
 	for file in files do for token in code_tokens(file.tree) do if len(letters) < 24 && len(token.text) > 2 && token.text[0] == '\'' do add_once(&letters, token.text)
 	fmt.sbprintf(&text, "@(rodata)\nff_letters := [?]rune{{%s}}\n", strings.join(letters[:] if len(letters) > 0 else {"'0'"}, ", "))
+	for file in files do for token in code_tokens(file.tree) do if len(g.texts) < 48 && len(token.text) > 2 && token.text[0] == '"' do add_once(&g.texts, token.text)
+	fmt.sbprintf(&text, "@(rodata)\nff_texts := [?]string{{%s}}\n", strings.join(g.texts[:] if len(g.texts) > 0 else {"\"a\""}, ", "))
 	fmt.sbprintf(&text, "FF_CLAUSES :: %d\n@(rodata)\nff_tests := [?]proc() -> bool{{\n", len(g.pieces))
 	for piece, i in g.pieces do if piece.kind == .Test && !g.pieces[i].is_off && (piece.theorem.lemma == nil || piece.theorem.lemma.body != nil) do fmt.sbprintf(&text, "%d = ff_test_%d,\n", i, i)
 	fmt.sbprintf(&text, "%d = nil,\n}}\nff_procedure :: proc(i: int) -> (id: typeid, value: rawptr, name: string, is_pure: bool) {{\nswitch i {{\n", len(g.pieces))
@@ -298,6 +308,17 @@ write_library :: proc(folder: string, source: ^Source_File, files: []^Odin_File,
 	for theorem in theorems do if can_be, is_pure := can_be_a_value(theorem); can_be {
 		name := name_in_file(theorem.name)
 		fmt.sbprintf(&text, "case %d: return typeid_of(type_of(%s)), rawptr(%s), %q, %v\n", values, name, name, name, is_pure)
+		values += 1
+	}
+	// Somebody could pass one without clauses too. What it does to others isn't known, so it isn't one of the pure ones.
+	for helper in verifier.helpers do if helper.supported && !helper.may_be_stopped && helper.real == nil && !helper.lit.type.generic && own_declaration(g, helper) != nil {
+		its := source_of(line_of(helper))
+		if its == nil || its.file == nil || !slice.contains(files, its.file) || its.owner != source.owner || helper.key == "main" do continue
+		fits := false
+		for theorem in theorems do for param in theorem.params do fits ||= param.type != nil && param.type.kind == .Procedure && read_procedure_type(helper.lit.type) == param.type
+		if !fits do continue
+		name := name_in_file(helper.name)
+		fmt.sbprintf(&text, "case %d: return typeid_of(type_of(%s)), rawptr(%s), %q, false\n", values, name, name, name)
 		values += 1
 	}
 	fmt.sbprint(&text, "}\nreturn\n}\n")
@@ -410,7 +431,8 @@ Runs_Job :: struct {
 	started: time.Tick,
 }
 
-// In a process of its own, because the code can do anything
+// In a process of its own, because the code can do anything. It isn't stopped when the proof is there: others may wait for the library that it compiles.
+// So it lets go of the pipes of its job, or nobody would know that the job is over, and doesn't run anything if there is no job any more.
 start_runs :: proc(theorem: ^Theorem) {
 	if verifier.runs_job.process != 0 || is_known(verifier.runs) do return
 	if why := why_not_run(theorem); why != "" {
@@ -419,6 +441,8 @@ start_runs :: proc(theorem: ^Theorem) {
 	}
 	process, pipe := start_process()
 	if process == 0 {
+		if verifier.job_pipe != {} do close_pipe(verifier.job_pipe)
+		if verifier.rival.is_there do for end in ([]Pipe{verifier.rival.from, verifier.rival.to}) do close_pipe(end)
 		encoded, error := cbor.marshal(run_library(theorem))
 		if error == nil do write_all(pipe, encoded)
 		end_now()
@@ -509,6 +533,7 @@ names_of_pieces :: proc(g: ^Generator) -> string {
 }
 
 run_library :: proc(theorem: ^Theorem) -> (runs: Runs) {
+	if !options.log_runs do hide_output() // or whoever reads what 1prover prints would wait for the end of this process too
 	theorem := real(theorem)
 	source := source_of(line_of(theorem))
 	if source.file == nil do for &other in verifier.sources do if other.owner == source.owner && other.file != nil do source = &other
@@ -528,6 +553,7 @@ run_library :: proc(theorem: ^Theorem) -> (runs: Runs) {
 		else do os.rename(fmt.tprintf("%s/new.%s", key, dynlib.LIBRARY_FILE_EXTENSION), path)
 	}
 	for waited := 0; !os.exists(path) && !os.exists(failed); waited += 1 {
+		if is_orphan() do end_now()
 		if waited > SECONDS_FOR_LIBRARY * 100 do return {why_not = "Odin takes too long for it"}
 		time.sleep(10 * time.Millisecond)
 	}
@@ -535,6 +561,7 @@ run_library :: proc(theorem: ^Theorem) -> (runs: Runs) {
 		why, _ := os.read_entire_file(failed, context.allocator)
 		return {why_not = string(why)}
 	}
+	if is_orphan() do end_now()
 	if g == nil {
 		off: map[string]string
 		text, _ := os.read_entire_file(fmt.tprintf("%s/off", key), context.allocator)
@@ -560,6 +587,7 @@ run_library :: proc(theorem: ^Theorem) -> (runs: Runs) {
 	if explore == nil do return {why_not = "there is no ff_explore"}
 	reports: [8]FF_Report
 	constants, floats := constants_in_code(theorem)
+	hide_output()
 	count := explore(test, MILLISECONDS_WITH_IDEAS if len(verifier.collected.ideas) > 0 else MILLISECONDS_OF_RUNS, u64(options.seed + 1), verifier.is_ieee, constants[:], verifier.numbers_to_try[:], floats[:], reports[:])
 	runs.is_there, runs.runs, runs.rejected, runs.maybe = true, reports[0].runs, reports[0].rejected, reports[0].unsure
 	found := make([]Broken_Run, count)
@@ -575,7 +603,7 @@ run_library :: proc(theorem: ^Theorem) -> (runs: Runs) {
 		}
 	}
 	broken, endless: [dynamic]Broken_Run
-	for one in found do append(&endless if one.stopped == ENDLESS else &broken, one)
+	for one in found do if one.is_clause || is_in_its_code(theorem, one.stopped_line) do append(&endless if one.stopped == ENDLESS else &broken, one)
 	runs.broken, runs.endless = broken[:], endless[:]
 	seen: [dynamic]Seen_Clause
 	times_seen := cast(proc "c" (id: int) -> int)dynlib.symbol_address(library, "ff_times_seen")
@@ -599,8 +627,8 @@ ABOUT_REALS :: "it is about real numbers, and no program can calculate these exa
 reason_of :: proc(why: string) -> string {
 	why := why // only the last pred of a chain
 	for strings.has_prefix(why, "the pred '") && strings.count(why, "the pred '") > 1 do why = why[strings.last_index(why, "the pred '"):]
-	if strings.contains(why, "Real") || len(why) > 1 && why[0] >= '0' && why[0] <= '9' && strings.contains(why, ".") do return ABOUT_REALS
 	if at := strings.index(why, "Error: "); at >= 0 do return fmt.aprintf("%sOdin says: %s", why[:at], strings.trim_space(why[at+len("Error: "):]))
+	if strings.contains(why, "Real") || len(why) > 1 && why[0] >= '0' && why[0] <= '9' && strings.contains(why, ".") do return ABOUT_REALS
 	return why
 }
 
@@ -615,7 +643,7 @@ why_never_run :: proc(runs: Runs) -> string {
 // Running it must not do anything else than calculating.
 why_not_run :: proc(theorem: ^Theorem) -> string {
 	if theorem.has_utf16 do return "the example generator does not construct string16 values"
-	if len(verifier.heap_columns) > 0 do return "the example generator does not construct aliased heaps"
+	if can_reach_nodes(theorem) do return "the example generator does not construct aliased heaps"
 	if theorem.is_about_axioms do return "it is about the axioms"
 	if theorem.is_about_definitions do return "it is about the definitions"
 	if without_examples do return "examples are switched off"
@@ -623,7 +651,7 @@ why_not_run :: proc(theorem: ^Theorem) -> string {
 	if theorem.lemma != nil do return ""
 	seen: map[string]bool
 	look :: proc(seen: ^map[string]bool, node: ^ast.Node) -> string {
-		HARMLESS := []string{"slice", "strings", "math", "bits", "sort", "mem", "intrinsics", "runtime", "strconv", "utf8", "unicode", "rand"}
+		HARMLESS := []string{"fmt", "slice", "strings", "math", "bits", "sort", "mem", "intrinsics", "builtin", "runtime", "strconv", "utf8", "unicode", "rand"}
 		for part in nodes_in(node) do #partial switch e in part.derived {
 		case ^ast.Selector_Expr:
 			name := plain_name(e.expr)

@@ -1,0 +1,57 @@
+package neighbours
+
+// One too far at each end, or something that does not go on from one to the next
+
+up_wrong :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l < u && u < len(a) && forall k in l..<u - 1 :: a[k] <= a[k + 1]
+	ensures a[l] <= a[u]
+}
+
+down_wrong :: lemma(a: []int, n: int) {
+	requires 1 < n && n < len(a) && forall k in 1..<n :: a[k - 1] > a[k]
+	ensures a[0] > a[n]
+}
+
+before_wrong :: lemma(a: []int, n: int) {
+	requires 2 < n && n < len(a) && forall k in 2..<n :: a[k - 1] > a[k]
+	ensures a[0] > a[1]
+}
+
+inclusive_wrong :: lemma(a: []int, n: int) {
+	requires 0 <= n && n + 1 < len(a) && forall k in 0..=n - 1 :: a[k + 1] >= a[k]
+	ensures a[0] <= a[n + 1]
+}
+
+unequal_wrong :: lemma(a: []int) {
+	requires len(a) > 3 && forall k in 0..<3 :: a[k] != a[k + 1]
+	ensures a[0] != a[2]
+}
+
+not_wrong :: lemma(a: []int) {
+	requires len(a) > 3 && !(forall k in 0..<3 :: a[k] <= a[k + 1])
+	ensures a[0] > a[3]
+}
+
+even_wrong :: lemma(a: []int, n: int) {
+	requires len(a) > n && n > 4 && forall k in 0..<n :: k % 2 == 0 ==> a[k] <= a[k + 1]
+	ensures a[0] <= a[2]
+}
+
+by_steps :: pred(a: []int, l, u: int) { l + 1 >= u || a[l] <= a[l + 1] && by_steps(a, l + 1, u) }
+by_neighbours :: pred(a: []int, l, u: int) { forall k in l..<u - 1 :: a[k] <= a[k + 1] }
+by_pairs :: pred(a: []int, l, u: int) { forall i in l..<u, j in i..<u :: a[i] <= a[j] }
+
+one_less_wrong :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l < u && u <= len(a)
+	ensures by_steps(a, l, u) == by_pairs(a, l, u - 1)
+}
+
+opposite_wrong :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l <= u && u <= len(a)
+	ensures by_neighbours(a, l, u) == !by_pairs(a, l, u)
+}
+
+some_two_wrong :: lemma(a: []int, l, u: int) {
+	requires 0 <= l && l <= u && u <= len(a)
+	ensures !by_neighbours(a, l, u) ==> forall i in l..<u, j in i + 1..<u :: a[i] > a[j]
+}

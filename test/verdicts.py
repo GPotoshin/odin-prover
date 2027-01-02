@@ -90,12 +90,15 @@ def frictions(unit):
     return (p if p.is_dir() else p.parent) / "FRICTIONS.md"
 
 
-def audit(result):
+def audit(result, without_facts=False):
+    """Without the built-in facts a true lemma can fail, and only the false claims say something."""
     unit, rows = result["unit"], result["rows"]
     if not rows and not result["error"]:
         yield "no proposition rows"
     if result["error"]:
         yield result["error"]
+    elif result["seconds"] > result["milliseconds"] / 1000 + 10:
+        yield f"1prover was done after {result['milliseconds'] / 1000:.1f} s, and something held its output for {result['seconds']:.1f} s"
     if unit == NEGATIVE:
         wanted = negative_inventory()
         actual = Counter((r["file"], r["name"]) for r in rows if r["name"].endswith("_wrong"))
@@ -113,7 +116,7 @@ def audit(result):
             if verdict not in REFUSALS:
                 yield f"false claim {name} returned {verdict}"
             continue
-        if verdict in REFUSALS:
+        if verdict in REFUSALS and not without_facts:
             if name not in open_ones:
                 yield f"{name} ({r['file']} {r['line']}) is {verdict}, and {path.relative_to(ROOT)} doesn't have it under '{STILL_OPEN}'"
 
@@ -281,9 +284,10 @@ def main():
         errors = []
         for flags in [(), ("-disable:examples",), ("-disable:examples,lemmas",)]:
             result = run(NEGATIVE, args, flags)
-            errors.extend(f"{flags} {e}" for e in audit(result))
+            errors.extend(f"{flags} {e}" for e in audit(result, "lemmas" in "".join(flags)))
         if errors:
             sys.exit("\n".join(errors))
+        print(f"None of the {sum(negative_inventory().values())} false claims is proved, in all three modes")
         return
     chosen = [u for u in units() if u.startswith(tuple(args.only.split(",")))]
     if not chosen:

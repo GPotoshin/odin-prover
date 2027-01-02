@@ -61,6 +61,7 @@ Written :: struct {
 	ghosts: [dynamic]Ghost,
 	constants: map[string]^ast.Expr,
 	changed: map[string]bool,
+	can_be_nil: map[string]bool, // the ones of them that somebody may give nil, see can_get_nil()
 	resized: map[string]bool, // the ones of them that are a ^[dynamic]T and may get another length
 	disjoint: map[[2]string]bool, // a separate requires for each group, never transitive
 	only_elements: map[string]bool, // a struct with slices that isn't a pointer, and somebody writes to these
@@ -155,6 +156,7 @@ Proof :: struct {
 	ending: ^Ending,
 	eventual: ^Value, // the result, for an invariant
 	ways: []^Ast_Node, // what could get smaller. A nil is for a lemma that says itself where it uses itself
+	later: f32, // see later_with_lemmas()
 	inductions: [dynamic]Induction, // for the first one of these, and for the others as soon as they are tried
 	helper: Helper,
 	has_open_candidates: bool,
@@ -162,11 +164,11 @@ Proof :: struct {
 	runs: Runs,
 	runs_job: Runs_Job,
 	rival: Rival,
+	job_pipe: Pipe, // to whoever wants the result of this theorem
 	numbers_to_try: []i128, // by the next runs, see runs_like_examples
 	has_tried_examples, wants_cores: bool,
 	proof_started: time.Tick,
 	slowest_check: Spot,
-	parent: int,
 	is_lean, is_patient, is_one_of_many: bool,
 	questions: map[^z3.Func_Decl]bool, // the hidden preds like is_prime(n), with a quantifier about numbers
 }
@@ -260,7 +262,7 @@ execute_axioms :: proc() -> bool {
 		some := Scope{theorem = theorem, may_use = true, closed = closed}
 		env: [dynamic]Binding
 		for name, i in axiom.params {
-			type := named_type(axiom.place, axiom.types[i]) or_return
+			type := named_type(axiom.place, axiom.types[i], allow_slice = true) or_return
 			append(&env, Binding{name = name, value = fresh(&state, name, type)})
 		}
 		some.env = env[:]
@@ -281,6 +283,7 @@ execute_lemma :: proc() -> bool {
 	for name, i in lemma.types do types[i] = named_type(lemma.place, name, allow_slice = true) or_return
 	state := State{path = true_formula}
 	for name, i in lemma.params do append(&state.env, Binding{name = name, value = fresh(&state, name, types[i])})
+	for c in verifier.heap_columns do if is_about_heap(lemma) do append(&state.env, Binding{name = c.name, value = fresh(&state, c.name, c.type), ghost_type = c.type}) // it is for every heap
 	verifier.entry = slice.clone(state.env[:])
 	scope := Scope{theorem = theorem, env = state.env[:]}
 	if ways := ways_to_get_smaller(theorem); len(ways) > 0 {
@@ -314,12 +317,19 @@ execute_lemma :: proc() -> bool {
 	}
 	if !lemma.is_real do begin_with_floats(state.env[:], required[:], &scope, line_of(theorem))
 	if theorem.has_floats do scope.known = state.path
+	witnesses: [dynamic]Value
 	for clause in lemma.hints do if !clause.is_off {
+		if clause.type == .Witness {
+			append(&witnesses, evaluate_node(clause.prop, &scope) or_return)
+			continue
+		}
 		condition := evaluate_clause(clause, &scope, is_claimed = clause.type == .Assert) or_return
 		if clause.type == .Assert do must_be_true(&state, condition, clause.prop.line, {kind = .Assert, clause = clause.text}, facts || verifier.clause_has_facts)
 		assume(&state, condition)
 	}
 	note_lemma(says, scope, state)
+	verifier.witnesses = witnesses[:]
+	defer verifier.witnesses = nil
 	for node in conjuncts_of_node(says) {
 		verifier.clause_has_facts, verifier.is_claimed = false, true
 		before := position_in_log()
@@ -367,6 +377,7 @@ execute_procedure :: proc() -> bool {
 	start := State{path = true_formula, memory = int_const(0)}
 	for param, i in theorem.params {
 		append(&start.env, Binding{name = param.name, value = fresh_real(&start, param.name, param.type), is_of_caller = is_of_caller(theorem, i)})
+		if can_be, is_pointer := theorem.can_be_nil[param.name]; is_pointer do start.env[i].is_nil = fresh_constant(fmt.tprintf("%s is nil", param.name), bool_sort) if can_be else false_formula
 		for other in theorem.params[:i] {
 			if param.type.kind != .Slice || other.type.kind != .Slice do continue
 			if theorem.disjoint[{param.name, other.name}] || !needs_separation(theorem, param.name, other.name) do continue
@@ -401,7 +412,15 @@ execute_procedure :: proc() -> bool {
 			if says_disjoint(clause) && is_about_owners(theorem, clause) do continue
 			assume(&start, evaluate_clause(clause, &scope, is_claimed = true) or_return)
 			verifier.requires_facts ||= verifier.clause_has_facts
-		case .Ensures: nensures += 1
+		case .Ensures:
+			nensures += 1
+			for part in conjuncts_of_node(clause.prop) do if part.id == .Eq do for side, i in part.children {
+				other := part.children[1 - i]
+				if side.type != .Ident || side.text != name_of_result(theorem) || other.type != .Func || other.text != theorem.key || len(other.children) != len(theorem.params) do continue
+				is_same := true
+				for argument, j in other.children do is_same &&= argument.type == .Ident && argument.text == theorem.params[j].name
+				if is_same do tell(.Note, clause.line, theorem.name, "'%s' only says that it returns what it returns", text_of_node(part))
+			}
 		case .Modifies:
 			nensures += 1
 			if verifier.has_regions do continue
@@ -508,10 +527,10 @@ read_signature :: proc(theorem: ^Theorem) -> (ok: bool) {
 					if type_of_types(field) == nil do return unsupported(field.pos, "a typeid that is only known when the program runs")
 					name = fmt.aprintf("$%s", name) // T itself is the name of a type here, and no variable
 				}
-				// The same for a pointer to a struct that is changed here: it is the variable of somebody else, and never nil.
+				// The same for a pointer to a struct that is changed here: it is the variable of somebody else.
 				if type != nil && type.kind == .Pointer && !heap_pointer(type) && writes_through(theorem.lit, name) {
 					type = type_behind(type)
-					theorem.changed[name] = true
+					theorem.changed[name], theorem.can_be_nil[name] = true, can_get_nil(theorem, name, field)
 				}
 				// m.cells[i] = x changes what the caller has too if m isn't a pointer, but nothing else of it can be changed.
 				is_value := type != nil && type.kind == .Record && !is_map_type(type) && has_inner_slices(type) && !theorem.changed[name]
@@ -568,7 +587,7 @@ is_about_owners :: proc(theorem: ^Theorem, clause: Clause) -> bool {
 }
 
 // What gets smaller, as integers: the first one that isn't the same has to be smaller, and not from below zero.
-assume :: proc(state: ^State, fact: Term) { state.path = and(state.path, fact) }
+assume :: proc(state: ^State, fact: Term) { state.path = and(state.path, with_all_pairs(fact)) }
 
 // The program stops if this is false, so the code after it can rely on it. For anything else that would be a mistake.
 has_to_hold :: proc(state: ^State, condition: Term, line: int, what: string, has_facts := false) {
@@ -586,7 +605,7 @@ must_be_true :: proc(state: ^State, condition: Term, line: int, goal: Goal, has_
 
 add_checks :: proc(state: ^State, condition: Term, line: int, goal: Goal, env: []Binding, result: Value = {}, has_facts := false) {
 	locals := slice.clone(state.env[:])
-	for part in parts_of(condition) do append(&verifier.checks, Check{
+	for part in parts_of(with_all_pairs(condition, is_assumed = false)) do append(&verifier.checks, Check{
 		path = with_witnesses(state.path, part, state.env[:]), condition = part, line = line, goal = goal, env = env, locals = locals, result = result, abstract = state.abstract, round = state.round, has_facts = has_facts,
 	})
 }

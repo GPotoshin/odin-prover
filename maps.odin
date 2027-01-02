@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:odin/ast"
+import "core:slice"
 import "core:strings"
 import "z3"
 
@@ -43,9 +44,17 @@ read_map_type :: proc(type: ^ast.Map_Type) -> ^Type {
 	return map_of(element, key) if element != nil && element.kind != .Unknown else nil
 }
 
-// In a package with maps in its code map[int]T is one of them in the clauses too. Without them it is a slice that has no length.
+// In a package with maps in its code, or with a 'k in m' in a pred, map[int]T is one of them in the clauses too. Without them it is a slice that has
+// no length.
 has_maps_in_code :: proc() -> bool {
 	if !verifier.looked_for_maps do for theorem in verifier.procs do if theorem.lit != nil do verifier.has_maps ||= len(find_all(theorem.lit, ^ast.Map_Type)) > 0
+	asks_for_keys :: proc(pred: ^Pred, node: ^Ast_Node) -> bool {
+		if node == nil do return false
+		if at, is_param := slice.linear_search(pred.params[:], last(node).text if len(node.children) == 2 else ""); is_param && (node.id == .In || node.id == .Not_In) && at < len(pred.types) && pred.types[at].is_map do return true
+		for child in node.children do if asks_for_keys(pred, child) do return true
+		return false
+	}
+	if !verifier.looked_for_maps do for list in ([][dynamic]^Pred{verifier.preds, verifier.axioms, verifier.lemmas}) do for pred in list do if !pred.is_built_in do verifier.has_maps ||= asks_for_keys(pred, pred.body)
 	verifier.looked_for_maps = true
 	return verifier.has_maps
 }
@@ -274,8 +283,10 @@ key_in_code :: proc(expression: ^ast.Expr, type: ^Type, state: ^State) -> (key: 
 }
 
 as_key :: proc(value: Value, type: ^Type) -> (key: Term, ok: bool) {
-	fitting := coerce(value, key_of(type.record.fields[IS_THERE].type)) or_return
-	return stored(fitting.type, fitting), true
+	// A Zahl has an integer term, but its storage must preserve keys outside int.
+	key_type := key_of(type.record.fields[IS_THERE].type)
+	fitting := coerce(value, key_type) or_return
+	return stored(key_type, fitting), true
 }
 
 make_map :: proc(lit: ^ast.Comp_Lit, type: ^Type, state: ^State) -> (whole: Value, ok: bool) {

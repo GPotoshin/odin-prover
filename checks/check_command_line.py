@@ -72,6 +72,26 @@ call :: proc(f: proc(x: int) -> int) -> int { _ = f(1); return 1 }
 // @Verif requires f != nil && is_pure(f) ensures result == 1
 call_pure :: proc(f: proc(x: int) -> int) -> int { _ = f(1); return 1 }
 """,
+    "given/a.odin": """package given
+bump :: proc(a: []int) -> int { if len(a) > 0 do a[0] += 1; return 0 }
+stops :: proc(a: []int) -> int { panic("no") }
+
+// @Verif requires f != nil && len(a) > 0 ensures result == old(a[0])
+first_after :: proc(f: proc(a: []int) -> int, a: []int) -> int { _ = f(a); return a[0] }
+
+// @Verif requires f != nil ensures result == 1
+quiet :: proc(f: proc(a: []int) -> int, a: []int) -> int { _ = f(a); return 1 }
+""",
+    "with_code/a.odin": """package with_code
+next :: proc(x: int) -> int { return x }
+""",
+    "with_code/a.1prover": """package with_code
+
+@(verify = "a.odin")
+next :: contract { ensures result == x }
+
+twice :: proc(x: int) -> int { return next(next(x)) }
+""",
     "hints/a.odin": """package hints
 same_line :: proc(n: int) -> int {
 	x, y := 0, 1
@@ -96,6 +116,13 @@ halved :: lemma(x: Real) { ensures x * (1/2) == x / 2 }
 unknown_wrong :: lemma() { ensures some(1) == some(1) + 1 }
 unknown_too :: lemma() { ensures some(1) == some(2) }
 loose :: lemma(p: Loose, x: f64) { requires p.x == x ensures Loose{x, p.y} == p }
+""",
+    "outside/a.odin": "package outside\n\nis_small :: pred(a: int) { a < 3 }\n\n// @Verif ensures result == 1\none :: proc() -> int { return 1 }\n",
+    "links/a.odin": """package links
+Node :: struct { value: int, next: ^Node }
+
+// @Verif requires n != nil && n.next != nil ensures n.next.value == 3
+behind :: proc(n: ^Node) { n.next.value = 3 }
 """,
     "opposite_axiom/a.1prover": """package opposite_axiom
 @(abstract) some :: func(n: int) -> int
@@ -149,6 +176,12 @@ DEFINITIONS = {
     "k :: func(n: Nat) { n > 3 }": "pred",
     "k :: lemma(n: Nat) { ensures forall i, j in 0..<n :: i == j }": "'i in 0..<n, j in 0..<n', got",
     "k :: lemma(a: u8, z: Zahl) { requires z == 256 ensures a + 1 <= z }": "Zahl(",
+    "k :: pred(a, b) { a == b }": "'a' has no type in the pred 'k'",
+    "k :: pred(a: int) { exists b :: b > a }": "'b' has no type",
+    "k :: pred(a: int) { a > 0 }\nk :: pred(a: bool) { a }": "k :: pred{",
+    "k :: pred(a: int) { a > 0 }\nn :: pred{k, kk}": "there is no 'kk' for the group 'n', did you mean 'k'?",
+    "k :: pred(a: int, b: bool) { a + b > 0 }": "'a' is int and 'b' is bool",  # nobody uses it
+    "k :: lemma(a: $T) { ensures a > 0 }": "'a' is T and '0' is int",
 }
 for number, (text, words) in enumerate(DEFINITIONS.items()):
     FILES[f"definition{number}/a.odin"] = f"package definition\n\n/* @Verif\n{text}\n*/\n"
@@ -178,15 +211,19 @@ CASES = [
     (".", ["good", "-strict"], 0, ["1 proved"], []),
     (".", ["callbacks"], 0, ["if 'f' isn't nil: call", "if 'f' ends and changes nothing: call"], ["nothing: call, call_pure"]),
     (".", ["callbacks", "-strict"], 1, ["1 of 2 proofs"], []),
+    (".", ["given"], 1, ["with f = bump, a = [0], it returns 1", "NOT PROVED in quiet"], ["panic"]),  # what a procedure does that somebody passes isn't a mistake of the one that calls it
     (".", ["callbacks", "-strict", "-only:call_pure"], 0, ["1 proved"], []),
     ("sidecar", ["one.1prover"], 0, ["2 proved"], ["emit", "two_wrong"]),  # only its contracts, and not the others for the same code
     ("sidecar", ["."], 1, ["two_wrong"], []),
+    (".", ["with_code"], 1, ["a.1prover:6", "code belongs into an .odin file", "1 proved"], []),
     (".", ["dots"], 1, ["expected the name of a procedure in 'next'", "there is no procedure 'add'", "next.add :: contract"], []),
     (".", ["opposite", "-strict", "-only:built"], 0, ["1 proved"], ["NaN"]),
     (".", ["opposite", "-only:loose"], 0, ["if no float is NaN or infinite"], []),
     (".", ["opposite", "-only:halved"], 1, ["Write '1.0/2'"], ["broken"]),
     (".", ["opposite", "-only:unknown_wrong,unknown_too"], 1, ["the opposite is proved", "NOT PROVED in unknown_too", "1 wrong, 1 not proved"], []),
     (".", ["opposite_axiom"], 0, ["relying on the axiom impossible"], ["the opposite is proved"]),
+    (".", ["outside"], 1, ["a.odin:3", "comment"], ["1 proved"]),
+    (".", ["links"], 1, ['needs the tag `verif:"heap"`'], []),
     (".", ["hints", "-disable:examples"], 1, ["loop 2 { invariant"], ["loop 1 {"]),
     (".", ["ask", "-ask:9: sum >= 0"], 0, ["YES"], []),
     (".", ["ask", "-ask:9: n < 50"], 1, [], ["YES"]),
@@ -246,6 +283,31 @@ def cache_keeps_verdicts(root):
     return "\n".join(wrong)
 
 
+def cache_reads_definitions(root):
+    """A proof that used an axiom, a func or a lemma is no proof any more when that says something else. What nobody uses is read too."""
+    home, folder, wrong = root / "definitions", root / "axiom", []
+    home.mkdir()
+    folder.mkdir()
+    text = """package axiom
+/* @Verif
+@(abstract)
+g :: func(x: int) -> int
+known :: axiom(x: int) { ensures g(x) == x + 1 }
+h :: func(x: int) -> Zahl { Zahl(x) + 1 }
+unused :: pred(a: int) { a > 0 }
+*/
+// @Verif ensures h(a) == Zahl(a) + 1
+// @Verif ensures a < 100 ==> g(a) == a + 1
+f :: proc(a: int) { }
+"""
+    for change, code in [(("", ""), 0), (("x + 1 }", "x + 2 }"), 1), (("", ""), 0), (("Zahl(x) + 1 }", "Zahl(x) + 2 }"), 1), (("{ a > 0 }", "{ a && true }"), 1), (("", ""), 0)]:
+        (folder / "a.odin").write_text(text.replace(*change) if change[0] else text)
+        found, out = run(home, folder, ["."])
+        if found != code:
+            wrong.append(f"after {change} the exit code is {found} and not {code}\n{out}")
+    return "\n".join(wrong)
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
@@ -253,7 +315,7 @@ def main():
             (root / name).parent.mkdir(exist_ok=True)
             (root / name).write_text(text)
         with ThreadPoolExecutor(3) as pool:
-            found = list(pool.map(lambda pair: try_case(root, *pair), enumerate(CASES))) + [cache_keeps_verdicts(root)]
+            found = list(pool.map(lambda pair: try_case(root, *pair), enumerate(CASES))) + [cache_keeps_verdicts(root), cache_reads_definitions(root)]
     failures = [one for one in found if one]
     print("\n\n".join(failures))
     print(f"{len(found) - len(failures)} of {len(found)} cases are right")

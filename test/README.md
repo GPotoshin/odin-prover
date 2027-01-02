@@ -12,9 +12,10 @@ Everything in here is a program that runs in Odin and has clauses. `make verdict
 | [primitive_recursion](primitive_recursion) | an exercise sheet about primitive recursive functions |
 | [collections](collections/README.md), [self_formalisation](self_formalisation/README.md) | small copies of procedures of `core:` and of 1prover |
 | [prover](prover), [quantum_game](quantum_game) | a prover for first-order logic, and a game from a workshop |
-| `reals`, `places`, `maps`, `dynamic_arrays`, `when`, `overview`, `control_flow`, `resolution`, `numbers`, `constants`, `lists`, `recursion`, `outside`, `together`, `old_in_requires` | one part of Odin or of 1prover each |
-| `language` | the clauses themselves. [clauses.odin](language/clauses/clauses.odin) has all of them in one file |
-| [wrong](wrong/FRICTIONS.md) | claims that are false. None of them may be proved |
+| `complex`, `reals`, `places`, `maps`, `dynamic_arrays`, `when`, `overview`, `control_flow`, `resolution`, `numbers`, `constants`, `lists`, `recursion`, `outside`, `together`, `old_in_requires` | one part of Odin or of 1prover each |
+| `language` | one folder for each part of the language: the clauses ([clauses.odin](language/clauses/clauses.odin) has all of them in one file), typed definitions, package variables, heap nodes, callbacks, contracts in their own file |
+| `wrong/language` | the same folders again, with what is false about them |
+| [wrong](wrong/FRICTIONS.md) | claims that are false. None of them may be proved. A procedure in there whose name doesn't end with `_wrong` has to be |
 
 What was in the way of a port is in the `FRICTIONS.md` next to it. These notes tell how it was when the port was made, so what couldn't be said then may work today. Only the part "Still open" is about
 today: `test/verdicts.py --accept` writes it.

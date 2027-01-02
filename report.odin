@@ -121,7 +121,7 @@ log_statistics :: proc() {
 	log_endless_exit()
 	if stats.time == 0 || !stats.print_names && !options.times do return
 	slowest := stats.slowest_proc
-	log_line("slowest one:   %8s  %s: %s", show_time(slowest.time), slowest.place, slowest.name)
+	if slowest.name != "" do log_line("slowest one:   %8s  %s: %s", show_time(slowest.time), slowest.place, slowest.name)
 	// With -only the slowest check often belongs to what the chosen one calls, and its reason names it. The result is enough.
 	slowest = stats.slowest_check
 	if slowest.time > 0 && options.only == "" do log_line("slowest check: %8s  %s: %s, what it had to show: %s", show_time(slowest.time), slowest.place, slowest.name, slowest.what)

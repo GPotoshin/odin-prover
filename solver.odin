@@ -265,6 +265,17 @@ formula_for :: proc(check: Check, strategy: Strategy, variant := 0, is_for_examp
 	return
 }
 
+// Which case comes first: the one that was needed for most conflicts, or the next one in the formula that matters at all? Neither is always the better
+// one, so another try gets the other one of the two. With lemmas about nodes the second one comes first. Strict patterns are another way already.
+decides_by_order :: proc(strategy: Strategy, seed: u32, is_strict: bool) -> bool {
+	if is_strict do return false
+	#partial switch strategy {
+	case .Unfold, .Unfold_Hypothesis, .Products: return seed != 0
+	case .Unfold_With_Lemmas: return (seed == 0) == (len(verifier.facts_about_heaps) > 0)
+	}
+	return false
+}
+
 solve :: proc(formula: Term, strategy: Strategy, milliseconds: u32, seed: u32 = 0, is_strict := false, keeps_questions := false) -> (solver: ^z3.Solver, result: z3.LBool) {
 	is_unfolded := strategy in UNFOLDS
 	verifier.strings.are_exact = !is_unfolded
@@ -286,15 +297,25 @@ solve :: proc(formula: Term, strategy: Strategy, milliseconds: u32, seed: u32 = 
 	is_weaker: bool
 	formula = with_same_values(formula if verifier.is_lean else with_flat_quantifiers(formula))
 	if !verifier.is_lean do formula, is_weaker = with_solved_questions(formula, keeps_questions = keeps_questions || seed % 3 == 1 || strategy == .Smallest_Example || strategy == .Small_Examples || strategy == .Examples_With_Facts)
+	found_heaps: [dynamic]Heaps
+	if is_unfolded && len(verifier.facts_about_heaps) > 0 {
+		parts, questions := parts_and_questions(formula)
+		names: Term
+		found_heaps, names = find_heaps(parts[:])
+		formula = and(names, with_older_heaps(formula, found_heaps[:], questions[:]))
+	}
 	is_about_products := verifier.has_reals && has_product(formula)
 	if is_about_products do formula = with_equal_numbers(formula)
+	by_order := decides_by_order(strategy, seed, is_strict)
+	z3.global_param_set("smt.auto_config", "false" if by_order else "true") // Z3 only looks at these two when it makes a solver
+	z3.global_param_set("smt.case_split", "3" if by_order else "1")
 	solver = z3.mk_solver(z3_context) if strategy == .Everything || is_strict else z3.mk_simple_solver(z3_context)
 	z3.solver_inc_ref(z3_context, solver)
 	asked: Question
-	// A zero allocation means the parent schedules CPU slices. Also
-	// bound that query inside Z3 in case a pause signal is delayed.
+	// With 0 milliseconds the one that has started it says when it pauses. This limit is only for a signal that never comes: it is about the time on the
+	// clock, which also goes on while this one is paused and others work.
 	settings := make_settings()
-	if milliseconds == 0 do add_settings(settings, {"timeout", u32(LONG_MILLISECONDS)})
+	if milliseconds == 0 do add_settings(settings, {"timeout", u32(20 * LONG_MILLISECONDS)})
 	if is_unfolded do add_settings(settings, {"smt.string_solver", "none"})
 	if strategy != .Everything do add_settings(settings, {"smt.mbqi", strategy == .Examples_With_Facts})
 	if is_weaker do add_settings(settings, ..NO_PRODUCTS)
@@ -340,6 +361,7 @@ solve :: proc(formula: Term, strategy: Strategy, milliseconds: u32, seed: u32 = 
 	if is_unfolded {
 		for fact in facts_about_nodes(formula, !verifier.is_lean) do add_to_question(&asked, fact)
 		for definition in verifier.definitions_of_preds do add_to_question(&asked, definition)
+		for fact in facts_about_heaps(found_heaps[:]) do add_to_question(&asked, fact)
 		for fact in verifier.facts_of_procedures do if may_rely_on(fact.theorem) do add_to_question(&asked, fact.fact)
 	}
 	else if uses_recursive_functions() do for fact in verifier.quantifiers_in_bodies do add_to_question(&asked, fact)
@@ -444,6 +466,10 @@ facts_about_nodes :: proc(formula: Term, with_built: bool) -> []Term {
 			add_fact(facts, open, closed, position, apply(maker, ..fields), fields)
 		}
 		for node in search.nodes do if node.record == record && len(facts) <= 200 do add_fact(facts, open, closed, position, node.ast)
+	}
+	// A tree is opened where the code is. A parameter that is the same for all of the tree would open all of it.
+	for pred in verifier.preds do if pred.is_set && !pred.failed && pred.declaration != nil do for type, i in pred.param_types do if heap_pointer(type) && changes_on_the_way(pred, i) {
+		for node in search.nodes do if node.record == type.record && len(facts) <= 200 do add_fact(&facts, pred.open_declaration, pred.closed_declaration, i, node.ast)
 	}
 	for pred in verifier.preds {
 		if !pred.recursive || pred.is_set || pred.is_opaque || pred.failed || pred.declaration == nil || pred.can_stay do continue

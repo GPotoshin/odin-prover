@@ -33,3 +33,19 @@ labels_right :: proc(a: []u8) {
 }
 
 is_small :: proc(x: int) -> bool { return x < 10 }
+
+// Several in one line, and a ghost with a type like in Odin
+// @Verif witness low, high: int
+// @Verif ghost calls, others: Nat
+
+// @Verif requires low < high && low <= x && x < high
+// @Verif ensures low <= result && result < high && calls == old(calls) + 1 && others == old(others)
+keep :: proc(x: int) -> int {
+	// @Verif ghost calls += 1
+	// @Verif ghost after: Zahl = x + 1
+	// @Verif assert after > x && after <= high
+	return x
+}
+
+// @Verif ensures result == 3 && calls == old(calls) + 1
+three :: proc() -> int { return keep(3) }

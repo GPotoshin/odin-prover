@@ -44,11 +44,13 @@ Execution :: struct {
 	is_blocked: bool, // something fails that an answer relies on
 	calculating: Calculation,
 	only_call: ^ast.Call_Expr, // that may change something inside of an expression
+	done_call: ^ast.Call_Expr, // the one in the arguments of a call that was executed before the others were looked at, see inner_call()
+	done_result: Value,
 	calculations: [dynamic]Calculation,
 	literals: map[^ast.Comp_Lit]Value, // of the constants, see constant()
 	expanding, instances: int,
 	deadline: time.Tick,
-	is_small, has_explored, asks_for_lemmas, asks_for_ideas, has_tried_ideas, is_proved_with_ideas: bool,
+	is_small, has_explored, asks_for_lemmas, asks_for_ideas, has_tried_ideas, is_proved_with_ideas, takes_its_time: bool,
 	guesses: []string,
 	last_failure: Failure,
 	said_why: ^Ast_Node, // the part of the clause that a message was about already
@@ -94,7 +96,7 @@ report_failures :: proc(states: []Check_State, reported: []int, others: int, wor
 		shown := 0
 		for one in runs.broken do if (!one.is_clause || is_promise(one.goal)) == is_promised {
 			if shown < most do report_run(one)
-			else do append(&more, clause_of(one.goal))
+			else do append(&more, clause_of(one.goal) if one.is_clause else one.stopped)
 			shown += 1
 		}
 		if shown > 0 do most = 1
@@ -137,7 +139,7 @@ report_open :: proc(states: []Check_State, open: []int, runs: Runs, limits: []st
 		show_code(check.line)
 		switch {
 		case runs.runs == 0: detail("it couldn't be tried: %s", why_never_run(runs))
-		case is_unknown_in(runs, check) != "": detail("%d runs of the code can't tell: %s", runs.runs, is_unknown_in(runs, check))
+		case is_unknown_in(runs, check) != "": detail("the runs leave this clause out: %s", is_unknown_in(runs, check)) // so how many there were says nothing about it
 		case check.goal.kind == .Smaller:
 			detail("%s", "see below" if len(runs.endless) > 0 else fmt.tprintf("%d runs terminated. Check the decreases clause and loop invariants", runs.runs))
 		case times_seen(runs, check) == 0 && times_seen(runs, check, is_lost = true) > 0: detail("%d runs of the code get there, but it is about more than what they can try", min(runs.runs, times_seen(runs, check, is_lost = true)))
@@ -145,7 +147,8 @@ report_open :: proc(states: []Check_State, open: []int, runs: Runs, limits: []st
 		case times_seen(runs, check) < 0 && check.goal.kind != .Step: detail("the runs of the code don't look at this")
 		case runs.runs < 1000 && runs.rejected > 10 * runs.runs: detail("only %d of %d inputs satisfy the requires, and with these the code doesn't break it", runs.runs, runs.runs + runs.rejected)
 		case:
-			count := min(runs.runs, max(times_seen(runs, check), 1))
+			seen := times_seen(runs, check)
+			count := min(runs.runs, seen) if seen > 0 else runs.runs // a step of the code stops a run by itself, nobody counts it
 			detail("no counterexample in %d run%s. The proof remains open", count, "" if count == 1 else "s")
 		}
 		if limits[at] != "" do detail("%s", limits[at])

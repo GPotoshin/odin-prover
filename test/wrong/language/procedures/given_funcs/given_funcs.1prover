@@ -1,0 +1,54 @@
+package given_funcs
+
+double :: func(n: Zahl) -> Zahl { 2 * n }
+apply :: func(f: proc(n: Zahl) -> Zahl, n: Zahl) -> Zahl { f(n) }
+times :: func(f: proc(n: Zahl) -> Zahl, k: Nat, n: Zahl) -> Zahl { n if k == 0 else f(times(f, k - 1, n)) }
+is_even :: pred(n: Zahl) { n % 2 == 0 }
+count :: func(p: proc(n: Zahl) -> bool, n: Nat) -> Nat { 0 if n == 0 else count(p, n - 1) + (1 if p(n) else 0) }
+
+// It would be 1 more than itself.
+more_than_itself :: func(n: Zahl) -> Zahl {
+	decreases n
+	1 + times(more_than_itself, 1, 0)
+}
+
+three_times_wrong :: lemma(n: Zahl) {
+	ensures apply(double, n) == 3 * n
+}
+
+six_times_wrong :: lemma(n: Zahl) {
+	ensures times(double, 3, n) == 6 * n
+}
+
+three_even_numbers_wrong :: lemma() {
+	ensures count(is_even, 4) == 3
+}
+
+contradiction_wrong :: lemma() {
+	ensures 1 == 2
+	proof { assert more_than_itself(0) == more_than_itself(0) }
+}
+
+// Once the result of such a procedure was made an int, and then this was proved.
+fits_in_an_int_wrong :: lemma(f: proc(n: Zahl) -> Zahl) {
+	requires is_pure(f)
+	ensures f(0) <= max(int)
+}
+
+no_successor_wrong :: lemma(f: proc(n: Zahl) -> Zahl) {
+	requires is_pure(f)
+	requires forall n: Zahl :: f(n) == n + 1
+	ensures 1 == 2
+}
+
+also_for_larger_ones_wrong :: lemma(f: proc(n: Zahl) -> bool) {
+	requires is_pure(f)
+	requires forall n: int :: f(n)
+	ensures f(Zahl(max(int)) + 1)
+}
+
+also_for_negative_ones_wrong :: lemma(f: proc(n: Nat) -> bool) {
+	requires is_pure(f)
+	requires forall n: Nat :: f(n)
+	ensures f(-1)
+}

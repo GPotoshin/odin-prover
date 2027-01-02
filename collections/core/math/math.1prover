@@ -76,3 +76,11 @@ sign_bit_int :: contract {
 	// '!=', '==', '<' on generic type parameters: ''!=' doesn't work here, 'y' is T
 	// and '0' is int'. Only concrete-type procedures can be formalised.
 }
+
+// Down to the next integer, also where x / y goes up to 0. It is proved for every type of integers at once.
+@(verify = "core:math/math.odin")
+floor_div :: contract {
+	requires y != 0 && (y == -1 ==> x != min(T))
+	ensures y > 0 ==> Zahl(result) * y <= x && x < (Zahl(result) + 1) * y
+	ensures y < 0 ==> Zahl(result) * y >= x && x > (Zahl(result) + 1) * y
+}

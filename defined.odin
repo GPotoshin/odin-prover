@@ -63,7 +63,15 @@ can_be_undefined :: proc(node: ^Ast_Node) -> bool {
 divides :: proc(node: ^Ast_Node) -> bool { return node.id == .Divide || node.id == .Modulo || node.id == .Mod_Floor }
 
 // Is every clause about something that has a value? What it is about may only follow from a guess that no proof has needed.
-clauses_are_defined :: proc(states: []Check_State, work: ^time.Duration) -> bool {
+// Is it only about what the procedure got? After a loop or a call it can be unknown because something else isn't proved.
+is_about_beginning :: proc(check: Check) -> bool {
+	given: [dynamic]Term
+	for param in verifier.entry do for term in ([2]Term{param.value.ast, param.value.len}) do if term != nil do append(&given, ..constants_around(term, {}))
+	return len(constants_around(and(check.path, check.condition), given[:])) == 0
+}
+
+// If the proof has failed, then a clause without a value can be the reason.
+clauses_are_defined :: proc(states: []Check_State, work: ^time.Duration, has_failed := false) -> bool {
 	if len(verifier.clause_uses) == 0 do return true
 	checks := verifier.checks
 	defer verifier.checks = checks
@@ -88,18 +96,18 @@ clauses_are_defined :: proc(states: []Check_State, work: ^time.Duration) -> bool
 		}
 		is_promised := false
 		for state, i in found do is_promised ||= .Proved not_in state.flags && !needs[i].is_guidance
-		if !is_promised || try > 0 || len(verifier.candidates) == 0 || !use_candidates(states, work) do break
+		if !is_promised || try > 0 || has_failed || len(verifier.candidates) == 0 || !use_candidates(states, work) do break
 	}
 	for state, i in found do if .Proved not_in state.flags && needs[i].is_guidance {
 		if options.checks do detail("%s: maybe not, but the proof doesn't rely on it: %s", place(needs[i].line), failure_of(needs[i].goal))
 	}
-	for state, i in found do if .Proved not_in state.flags && !needs[i].is_guidance {
+	for state, i in found do if .Proved not_in state.flags && !needs[i].is_guidance && (!has_failed || is_about_beginning(needs[i])) {
 		tell(.Not_Proved, needs[i].line, verifier.theorem.name, "%s", failure_of(needs[i].goal)).goal = needs[i].goal
 		if needs[i].goal.kind == .Fits do detail("%s", needs[i].goal.whose)
 		else do detail("Outside of that it has no value, so the clause has to say first when it has one: '... ==> ...'")
 		return false
 	}
-	for state in found do use_lemmas_of(state)
+	if !has_failed do for state in found do use_lemmas_of(state)
 	return true
 }
 
@@ -224,7 +232,7 @@ find_needs :: proc(search: ^Search_For_Needs, node: ^Ast_Node, scope: ^Scope) {
 		find_needs(search, last(node), scope)
 		resize(&scope.bound, depth)
 		return
-	case .Forall, .Exists:
+	case .Forall, .Exists, .Function:
 		depth, count := len(scope.bound), len(search.facts)
 		defer { resize(&scope.bound, depth); resize(&search.facts, count) }
 		for var in variables_of(node) {

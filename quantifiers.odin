@@ -10,6 +10,7 @@ Quantified :: struct {
 	real_pointers: [dynamic]Value,
 	number_decl: ^z3.Func_Decl,
 	definitions_of_preds, simple_cases: [dynamic]Term,
+	facts_about_heaps: [dynamic]Facts_About_Heaps, // for any two heaps, see frames.odin
 	replaced: [dynamic]^z3.Func_Decl,
 	replacements, quantifiers_in_bodies: [dynamic]Term,
 	recursive_functions: [dynamic]^z3.Func_Decl,
@@ -20,6 +21,9 @@ Quantified :: struct {
 	is_hypothesis, only_calculated, is_int_index: bool,
 	too_large: map[Term]^Ast_Node, // what a forall says about an index that is no int
 	loose_foralls, strict_foralls: [dynamic]Term,
+	all_pairs: map[Term]Term, // see for_all_pairs()
+	every_heap: []Term, // a lemma about nodes is about all of these columns too, see add_automatic_lemma()
+	witnesses: []Value, // what has a name in the proof of a lemma
 	has_good_pattern, has_all_patterns, has_open_patterns, has_sums, has_quantified: bool,
 }
 
@@ -27,7 +31,7 @@ mentions :: proc(node: ^Ast_Node, name: string) -> bool {
 	if node.type == .Ident && node.text == name do return true
 	children := node.children[:]
 	// In 'forall x in 0..<n :: a[x]' x is another one, but not in the range.
-	if node.type == .Forall || node.type == .Exists do for var in variables_of(node) do if var.text == name do children = variables_of(node)
+	if node.type == .Forall || node.type == .Exists || node.type == .Function do for var in variables_of(node) do if var.text == name do children = variables_of(node)
 	for child in children do if mentions(child, name) do return true
 	return false
 }
@@ -36,6 +40,7 @@ mentions :: proc(node: ^Ast_Node, name: string) -> bool {
 evaluate_quantifier :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: ^Smaller = nil) -> (value: Value, ok: bool) {
 	if is_too_late() do return
 	is_exists := node.type == .Exists
+	if is_exists && len(verifier.witnesses) > 0 && smaller == nil do return with_named_ones(node, body_node, scope)
 	if keys := over_keys(node, scope); keys != node do return evaluate_quantifier(keys, last(keys), scope, smaller)
 	if len(node.children) > 1 && smaller == nil do if low, high, expanded := is_expanded(first(node), body_node, scope); expanded {
 		return expand_quantifier(node, body_node, scope, low, high)
@@ -77,6 +82,21 @@ evaluate_quantifier :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: 
 		append(&both.children, ..body_node.children[:])
 		if !same_name do return evaluate_quantifier(both, last(both), scope, smaller)
 	}
+	// forall k in l..<u :: forall p in l..<k :: ... is about two numbers too.
+	if !is_exists && smaller == nil && body_node.id == .Implies && last(body_node).type == .Forall {
+		condition, inner, is_free := first(body_node), last(body_node), true
+		for var in variables_of(inner) {
+			is_free &&= !mentions(condition, var.text)
+			for other in variables_of(node) do is_free &&= other.text != var.text
+		}
+		if is_free {
+			both := make_node(.Forall, node.line, node.text, ..variables_of(node))
+			append(&both.children, ..variables_of(inner))
+			says := last(inner)
+			append(&both.children, join_nodes(.Implies, join_nodes(.And, condition, first(says)), last(says)) if says.id == .Implies else join_nodes(.Implies, condition, says))
+			return evaluate_quantifier(both, last(both), scope)
+		}
+	}
 	value = evaluate_forall(node, body_node, scope, smaller) or_return
 	if verifier.is_int_index {
 		// 'forall k in 0..<size(t) :: get(t, k) > 0', but get() takes an int. Z3 finds nothing to try for int!(k), so it is said for the k that are
@@ -96,8 +116,146 @@ evaluate_quantifier :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: 
 			}
 		}
 	}
-	if !is_exists do return value, true
+	if !is_exists {
+		if smaller == nil do if says, is_there := for_all_pairs(node, body_node, scope); is_there do verifier.all_pairs[value.ast] = says
+		if smaller == nil do if says, is_there := for_lowest(node, body_node, scope); is_there do value.ast = and(value.ast, says)
+		return value, true
+	}
 	value.ast = not(value.ast)
+	return value, true
+}
+
+/*
+What is said about neighbours is true for any two of them, one step after the other:
+
+	forall p in l..<u - 1 :: a[p] <= a[p + 1]		forall p, q :: l <= p && p < q && q <= u - 1 ==> a[p] <= a[q]
+
+Z3 would need an induction for that. So wherever the left one is assumed the right one is known too, see with_all_pairs(). To prove the left one is enough.
+*/
+for_all_pairs :: proc(node, body_node: ^Ast_Node, scope: ^Scope) -> (says: Term, ok: bool) {
+	if len(variables_of(node)) != 1 || len(scope.bound) > 0 || verifier.defining != nil do return
+	var := first(node)
+	has_range := var.type_name.name == IN_RANGE
+	if !has_range && !is_exact_type(var.type_name) || has_range && (body_node.id != .Implies || len(conjuncts_of_node(first(body_node))) != 2) do return
+	compared := last(body_node) if has_range else body_node
+	#partial switch compared.id {
+	case .Less, .Leq, .Gtr, .Geq, .Eq:
+	case: return
+	}
+	name :: proc(line: int, text: string) -> ^Ast_Node { return make_node(.Ident, line, text) }
+	with :: proc(node: ^Ast_Node, name: string, value: ^Ast_Node) -> ^Ast_Node { return with_value(node, name, value) }
+	be_quiet()
+	type := var.type_name
+	if has_range {
+		low, high := evaluate_node(first(var), scope) or_return, evaluate_node(last(var), scope) or_return
+		type = {name = "Zahl" if low.unbounded || high.unbounded else "int"} // and then low - 1 is an int too, or there is nothing before low
+	}
+	one := make_node(.Int, var.line, "1")
+	left, right := first(compared), last(compared)
+	if !mentions(left, var.text) || !mentions(right, var.text) do return
+	// Which side is the next one? And is it a[p + 1], or is the other one a[p - 1]?
+	for is_turned in ([2]bool{false, true}) do for step in ([2]Node_Id{.Plus, .Minus}) {
+		here, next := right if is_turned else left, left if is_turned else right
+		moved := with(here, var.text, join_nodes(.Plus, name(var.line, var.text), one)) if step == .Plus else with(next, var.text, join_nodes(.Minus, name(var.line, var.text), one))
+		if text_of_new_node(moved) != text_of_new_node(next if step == .Plus else here) do continue
+		same := here if step == .Plus else next
+		p, q := "#p", "#q"
+		both := [2]^Ast_Node{with(same, var.text, name(var.line, p)), with(same, var.text, name(var.line, q))}
+		if is_turned do both = {both[1], both[0]}
+		limits := join_nodes(.Less, name(var.line, p), name(var.line, q))
+		if has_range {
+			low, high := first(var), last(var)
+			if step == .Minus do low = join_nodes(.Minus, low, one)
+			is_last_one := (.Inclusive in var.traversal_flags) == (step == .Minus) // is 'high' the last one that it is about?
+			if .Inclusive in var.traversal_flags && step == .Plus do high, is_last_one = join_nodes(.Plus, high, one), true
+			limits = join_nodes(.And, join_nodes(.Leq, low, name(var.line, p)), limits)
+			limits = join_nodes(.And, limits, join_nodes(.Leq if is_last_one else .Less, name(var.line, q), high))
+		}
+		whole := make_node(.Forall, var.line, "forall", make_node(.Var, var.line, p), make_node(.Var, var.line, q), join_nodes(.Implies, limits, join_nodes(compared.id, both[0], both[1])))
+		for other in variables_of(whole) do other.type_name = type
+		value := evaluate_quantifier(whole, last(whole), scope) or_return
+		return value.ast, true
+	}
+	return
+}
+
+// Only where it is assumed: 'not' and the left side of '==>' turn that around, and '==' is both of them.
+with_all_pairs :: proc(formula: Term, is_assumed := true) -> Term {
+	go :: proc(term: Term, is_assumed: bool) -> Term {
+		if is_assumed do if more := verifier.all_pairs[term]; more != nil do return and(term, more)
+		if !is_application(term) do return term
+		kind := function_kind(function_of(term))
+		if kind == z3.OP_EQ && sort_in(argument(term, 0)) == bool_sort {
+			a, b := argument(term, 0), argument(term, 1)
+			if go(a, true) == a && go(b, true) == b do return term
+			return and(implies(go(a, !is_assumed), go(b, is_assumed)), implies(go(b, !is_assumed), go(a, is_assumed)))
+		}
+		if kind != z3.OP_AND && kind != z3.OP_OR && kind != z3.OP_NOT && kind != z3.OP_IMPLIES do return term
+		parts := make([]Term, argument_count(term))
+		is_same := true
+		for &part, i in parts {
+			part = go(argument(term, i), is_assumed != (kind == z3.OP_NOT || kind == z3.OP_IMPLIES && i == 0))
+			is_same &&= part == argument(term, i)
+		}
+		return term if is_same else z3.mk_app(z3_context, function_of(term), u32(len(parts)), raw_data(parts))
+	}
+	return go(formula, is_assumed) if len(verifier.all_pairs) > 0 else formula
+}
+
+// 'forall n: Nat :: n >= first ==> f(n) < x' is about f(first) too, but nobody has asked for that. Two of them, from different numbers on, meet there.
+for_lowest :: proc(node, body_node: ^Ast_Node, scope: ^Scope) -> (says: Term, ok: bool) {
+	if body_node.id != .Implies do return
+	depth := len(scope.bound)
+	defer resize(&scope.bound, depth)
+	fits := true_formula
+	be_quiet()
+	for var in variables_of(node) {
+		low: ^Ast_Node
+		for part in conjuncts_of_node(first(body_node)) do if len(part.children) == 2 do for name, i in part.children do if name.type == .Ident && name.text == var.text {
+			other := part.children[1 - i]
+			is_low := part.id == .Geq || part.id == .Gtr if i == 0 else part.id == .Leq || part.id == .Less
+			for one in variables_of(node) do is_low &&= !mentions(other, one.text)
+			if !is_low || low != nil do return
+			low = other if part.id == .Geq || part.id == .Leq else join_nodes(.Plus, other, make_node(.Int, var.line, "1"))
+		}
+		if low == nil || var.type_name.name == IN_RANGE || var.type_name.name == "" do return
+		type := named_type(var, var.type_name) or_return
+		number := evaluate_node(low, scope) or_return
+		if type.kind != .Int || number.kind != .Int do return
+		fits = and(fits, fits_type(type, number.ast))
+		append(&scope.bound, Binding{name = var.text, value = variable_value(type, number.ast)})
+	}
+	value := evaluate_node(body_node, scope) or_return
+	return implies(fits, value.ast), value.kind == .Bool
+}
+
+// exists k :: p(k) is the same as p(n + 1) || exists k :: p(k)
+with_named_ones :: proc(node, body_node: ^Ast_Node, scope: ^Scope) -> (value: Value, ok: bool) {
+	MOST_WAYS :: 16
+	named := verifier.witnesses
+	verifier.witnesses = nil
+	defer verifier.witnesses = named
+	value = evaluate_quantifier(node, body_node, scope) or_return
+	be_quiet()
+	depth := len(scope.bound)
+	defer resize(&scope.bound, depth)
+	ways := 1
+	for _ in variables_of(node) do ways *= len(named)
+	search: for way in 0..<min(ways, MOST_WAYS) {
+		way, fits := way, true_formula
+		resize(&scope.bound, depth)
+		for var in variables_of(node) {
+			one := named[way % len(named)]
+			way /= len(named)
+			type, is_known := type_int, var.type_name.name == IN_RANGE
+			if !is_known && var.type_name.name != "" do type, is_known = named_type(var, var.type_name)
+			if !is_known || one.type == nil || type != one.type && (type.kind != .Int || one.kind != .Int) do continue search
+			if type.kind == .Int do fits = and(fits, fits_type(type, one.ast))
+			append(&scope.bound, Binding{name = var.text, value = one if type.kind != .Int else variable_value(type, one.ast)})
+		}
+		says := evaluate_node(body_node, scope) or_continue
+		if says.kind == .Bool do value.ast = or(and(fits, says.ast), value.ast)
+	}
 	return value, true
 }
 
@@ -129,7 +287,7 @@ declare_number :: proc() {
 // What an exists says is there is often one of the variables.
 with_witnesses :: proc(path, condition: Term, env: []Binding) -> Term {
 	path := path
-	if verifier.number_decl != nil && contains_quantifier(condition) do for binding in env do if binding.value.kind == .Int do path = and(path, apply(verifier.number_decl, binding.value.ast))
+	if verifier.number_decl != nil && contains_quantifier(condition) do for binding in env do if binding.value.kind == .Int && (binding.ghost_type == nil || is_ghost_of(verifier.theorem, binding.name)) do path = and(path, apply(verifier.number_decl, binding.value.ast))
 	return path
 }
 
@@ -172,6 +330,8 @@ evaluate_forall :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: ^Sma
 	verifier.is_hypothesis = smaller != nil
 	defer verifier.is_hypothesis = false
 	variables: [dynamic]Term
+	columns := verifier.every_heap // only for the outer one
+	verifier.every_heap = nil
 	limits := true_formula
 	first_element := len(verifier.elements)
 	defer {
@@ -196,7 +356,7 @@ evaluate_forall :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: ^Sma
 			else do interval = {interval_of(low).low, interval_of(high).high - (0 if .Inclusive in var.traversal_flags else 1)}
 		} else {
 			if var.type_name.name == "" do type = type_from_uses(var, body_node, scope) or_return
-			if var.type_name.name != "" || type == nil do type = named_type(var, var.type_name, allow_slice = smaller != nil) or_return
+			if var.type_name.name != "" || type == nil do type = named_type(var, var.type_name, allow_slice = smaller != nil || var.type_name.is_slice || var.type_name.is_procedure) or_return
 			if smaller == nil && has_floats(type) && scope.may_use {
 				if verifier.is_ieee do return {}, clause_error(var, "this can only be used for one number after the other, because '%s' could be a NaN", var.text)
 			} else if smaller == nil && has_floats(type) {
@@ -211,8 +371,9 @@ evaluate_forall :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: ^Sma
 		value := variable_value(type, variable)
 		if type.kind == .Int && type.range == .Nat do with_interval(value, limits_of(type))
 		if type.kind == .Slice {
-			value.len = lookup(scope.env, var.text).value.len
-			if smaller != nil && has_length_of(smaller.decreases, var.text) {
+			param := lookup(scope.env, var.text) if smaller != nil else nil
+			if param != nil do value.len = param.value.len
+			if param == nil || has_length_of(smaller.decreases, var.text) {
 				value.len = fresh_length("length")
 				append(&variables, value.len)
 			}
@@ -248,11 +409,15 @@ evaluate_forall :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: ^Sma
 	if len(numbers) < len(variables) do clear(&numbers)
 	for number in numbers do body.ast = and(body.ast, number)
 	if node.type == .Exists do body.ast = not(body.ast)
+	for column in columns do if contains(body.ast, column) do append(&variables, column)
 	if len(variables) == 0 do return bool_value(implies(limits, body.ast)), true
 	patterns, strict := find_patterns(first, variables[:])
-	if node.type == .Forall && smaller == nil && len(variables) == 1 && sort_in(variables[0]) == int_sort && len(patterns) == 0 && len(strict) == 0 do if moved := without_shift(verifier.elements[first_element:], variables[0]); moved != nil {
-		body.ast, limits = simplified(replaced(body.ast, variables[:], {moved})), simplified(replaced(limits, variables[:], {moved}))
-		for &element in verifier.elements[first_element:] do element = simplified(replaced(element, variables[:], {moved}))
+	if len(columns) > 0 && len(patterns) == 0 do return // the heap has to be one that is there
+	if node.type == .Forall && smaller == nil && len(patterns) == 0 && len(strict) == 0 do for variable in variables do if sort_in(variable) == int_sort {
+		moved := without_shift(verifier.elements[first_element:], variable)
+		if moved == nil do continue
+		body.ast, limits = simplified(replaced(body.ast, {variable}, {moved})), simplified(replaced(limits, {variable}, {moved}))
+		for &element in verifier.elements[first_element:] do element = simplified(replaced(element, {variable}, {moved}))
 	}
 	if len(patterns) == 0 && smaller == nil do if other := without_unknown(variables[:], implies(limits, body.ast)); other != nil do return bool_value(other), true
 	verifier.has_good_pattern = false
@@ -318,7 +483,7 @@ evaluate_forall :: proc(node, body_node: ^Ast_Node, scope: ^Scope, smaller: ^Sma
 	for pattern in patterns do is_loose &&= function_kind(function_of(z3.get_pattern(z3_context, pattern, 0))) == z3.OP_SELECT
 	if len(variables) > 1 || (type.kind != .Unknown || type.unknown.is_integer) && !is_loose {
 		all := for_all(variables[:], patterns[:], implies(limits, body.ast), weight)
-		for flat in verifier.flat_patterns do all = and(all, for_all(flat.variables, {flat.pattern}, implies(and(flat.equations, limits), body.ast), weight))
+		for flat in verifier.flat_patterns do all = and(all, for_all(flat.variables, {flat.pattern}, replaced(implies(and(flat.equations, limits), body.ast), flat.known, flat.by), weight))
 		strict_body := with_strict_patterns(implies(limits, body.ast))
 		if len(strict) > 0 || strict_body != implies(limits, body.ast) {
 			append(&verifier.loose_foralls, all)
@@ -420,6 +585,30 @@ Flat_Pattern :: struct {
 	variables: []Term,
 	pattern: ^z3.Pattern,
 	equations: Term,
+	known, by: []Term, // n by y - 1, if the pred has n + 1
+}
+
+// path(a, b, n + 1) says everything about n, so path(a, b, y) is enough to know that n is y - 1.
+solved_pattern :: proc(term: Term, variables: []Term) -> (flat: Flat_Pattern, ok: bool) {
+	known, by, names: [dynamic]Term
+	parts := slice.clone(arguments(term))
+	for &part in parts do for variable in variables do if part != variable && is_arithmetic(part) && contains(part, variable) {
+		if sort_in(variable) != int_sort do return
+		shift := simplified(sub(part, variable))
+		if !is_number(shift) || slice.contains(known[:], variable) do return
+		name := fresh_constant("sum", int_sort)
+		append(&names, name)
+		append(&known, variable)
+		append(&by, sub(name, shift))
+		part = name
+		break
+	}
+	pattern_term := apply(function_of(term), ..parts)
+	for variable in variables {
+		if contains(pattern_term, variable) == slice.contains(known[:], variable) do return
+		if !slice.contains(known[:], variable) do append(&names, variable)
+	}
+	return {variables = names[:], pattern = pattern(pattern_term), equations = true_formula, known = known[:], by = by[:]}, len(known) > 0
 }
 
 find_flat_patterns :: proc(calculated, others: []For_Pattern, variables: []Term, is_hypothesis: bool) -> []Flat_Pattern {
@@ -437,6 +626,10 @@ find_flat_patterns :: proc(calculated, others: []For_Pattern, variables: []Term,
 	}
 	found: [dynamic]Flat_Pattern
 	for one in calculated do if is_recursive(one.term, is_hypothesis) && len(found) < MOST {
+		if flat, is_solved := solved_pattern(one.term, variables); is_solved {
+			append(&found, flat)
+			continue
+		}
 		all := slice.clone_to_dynamic(variables)
 		terms: [dynamic]Term
 		equations := true_formula
@@ -459,7 +652,7 @@ find_flat_patterns :: proc(calculated, others: []For_Pattern, variables: []Term,
 		}
 		is_covered := true
 		for variable in missing do is_covered &&= variable == nil
-		if is_covered && equations != true_formula do append(&found, Flat_Pattern{all[:], pattern(..terms[:]), equations})
+		if is_covered && equations != true_formula do append(&found, Flat_Pattern{variables = all[:], pattern = pattern(..terms[:]), equations = equations})
 	}
 	return found[:]
 }

@@ -1,0 +1,8 @@
+package sidecars
+
+@(verify = "code.odin")
+same :: contract { ensures result == (x == y) }
+
+// Below the contract, and false
+never_wrong :: lemma(x: Kind) { ensures !same(x, x) }
+always_wrong :: lemma(x, y: Kind) { ensures same(x, y) }

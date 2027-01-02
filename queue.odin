@@ -38,7 +38,9 @@ Effort :: enum {
 
 // What promises less isn't worth it. Of all proofs that were recorded one of a hundred promised less than 2e-4 at the end.
 LEAST :: [Effort]f32{.Full = 3e-5, .Short = 3e-4, .Quick = 3e-4, .Note = 2.5e-3, .As_Before = 0}
+LAST :: 3.1e-5 // only better than nothing
 FOR_IDEAS :: 3e-4 // then others may help more, see ideas.odin
+FOR_UNSAID :: 2e-3 // what a recursion needs besides its own clauses is found quickly or not at all, see unsaid.odin
 FOR_ONE_OF_MANY :: 5e-3 // a lemma that is still alone, but could be proved together with others
 AT_ONCE :: 1 // the first attempts of all, with a few checks together
 SOON :: 0.5
@@ -75,8 +77,9 @@ run :: proc(q: ^Queue) {
 			}
 		}
 		settle_candidates(q)
-		if verifier.asks_for_ideas do start_runs(verifier.theorem)
-		if verifier.asks_for_ideas && is_known(verifier.runs) && start_rival(q.work^) {
+		needs_runs := verifier.asks_for_ideas && !verifier.theorem.needs[verifier.theorem]
+		if needs_runs do start_runs(verifier.theorem)
+		if verifier.asks_for_ideas && (!needs_runs || is_known(verifier.runs)) && start_rival(q.work^) {
 			clear(&q.attempts) // they belong to the original
 			if !try_ideas(q.states, q.work) do end_now()
 			win(q.work)
@@ -86,7 +89,7 @@ run :: proc(q: ^Queue) {
 			attempt, most := most_promising(q)
 			if assume_more(q, most) do continue main
 			if q.has_failed && (q.effort == .Quick || q.effort == .Note) || is_disproved_by(verifier.runs) do return
-			if most < FOR_IDEAS && q.effort == .Full && is_any_open(q) && !q.has_failed && options.record == "" && may_ask_for_ideas() do verifier.asks_for_ideas = true
+			if most < (FOR_UNSAID if verifier.theorem.needs[verifier.theorem] else FOR_IDEAS) && q.effort == .Full && is_any_open(q) && !q.has_failed && options.record == "" && may_ask_for_ideas() do verifier.asks_for_ideas = true
 			if attempt == nil do break
 			// assume_more() above can end this very attempt: fail(), give_up(), drop_attempts(), end_attempt(). It is then
 			// out of q.attempts, so nothing will ever collect its result: start() would count it as running for ever, and the
@@ -146,7 +149,7 @@ listen :: proc(q: ^Queue) {
 			return
 		}
 	}
-	if is_orphan(verifier.parent) {
+	if is_orphan() {
 		end_all(q)
 		end_now(1)
 	}
@@ -211,12 +214,29 @@ add_first :: proc(q: ^Queue, positions: []int) {
 	}
 }
 
+// Whoever has written down the steps of a proof seldom needs a lemma that isn't among them. And the more there are, the longer it takes to look at them.
+later_with_lemmas :: proc() -> f32 {
+	MANY :: 10
+	if verifier.later == 0 {
+		count := 0
+		for lemma in verifier.lemma_theorems do count += int(may_find(verifier.theorem, lemma))
+		verifier.later = max(f32(count) / MANY, 1)
+		for clause in clauses_of(verifier.theorem) do if clause.type == .Use || verifier.theorem.lemma != nil && clause.type == .Assert {
+			verifier.later *= 4
+			break
+		}
+	}
+	return verifier.later
+}
+
 // The next attempt, and what the best one promises, also of those that are already running
 most_promising :: proc(q: ^Queue) -> (next: ^Attempt, most: f32) {
 	best: f32
+	later := later_with_lemmas()
 	for attempt in q.attempts {
 		rate, until := promise_of(q, attempt)
 		if attempt.state != .Running && rate < least_for(q, attempt) do continue
+		if attempt.strategy == .Unfold_With_Lemmas || attempt.strategy == .Products && attempt.variant != 0 do rate /= later
 		most = max(most, rate)
 		if attempt.state == .Running || next != nil && rate <= best do continue
 		next, best = attempt, rate
@@ -385,7 +405,18 @@ give_up_if_hopeless :: proc(q: ^Queue, position: int) {
 
 least_for :: proc(q: ^Queue, attempt: ^Attempt) -> f32 {
 	least := LEAST
-	return max(least[.Short if q.has_failed && q.effort == .Full else q.effort], attempt.least, FOR_ONE_OF_MANY if verifier.is_one_of_many else 0)
+	return max(least[.Short if q.has_failed && q.effort == .Full else .Full if verifier.takes_its_time else q.effort], attempt.least, FOR_ONE_OF_MANY if verifier.is_one_of_many else 0)
+}
+
+// Z3 has given up because its patterns found nothing more, but what they find also depends on the random numbers. So that is the last thing to try.
+ask_again :: proc(q: ^Queue, attempt: ^Attempt, position: int) {
+	MOST_TIMES :: 2
+	state, check := &q.states[position], verifier.checks[position]
+	if q.effort != .Full && !verifier.takes_its_time || attempt.is_first || attempt.again == MOST_TIMES || check.candidate > 0 || check.is_about_requires || verifier.is_small || attempt.work > SLOW_MILLISECONDS * time.Millisecond do return
+	add_attempt(q, Attempt{
+		checks = attempt.checks, strategy = attempt.strategy, variant = attempt.variant, is_strict = attempt.is_strict, is_lean = attempt.is_lean, without = attempt.without, kind = attempt.kind, world = attempt.world,
+		seed = attempt.seed + 10, again = attempt.again + 1, milliseconds = u32(clamp(3 * attempt.work / time.Millisecond, 100, SHORT_MILLISECONDS)), fixed = LAST, most = attempt.most,
+	})
 }
 
 // Something else may have a better chance now.
@@ -410,7 +441,7 @@ promise_of :: proc(q: ^Queue, attempt: ^Attempt) -> (rate: f32, until: u32) {
 may_ask_for_ideas :: proc() -> bool {
 	theorem := verifier.theorem
 	if verifier.has_tried_ideas || options.no_ideas || verifier.question != nil || theorem.is_about_axioms || theorem.lit == nil || theorem.lemma != nil do return false
-	return len(find_loops(theorem.lit.body)) > 0 && why_not_run(theorem) == ""
+	return len(unsaid_clauses(theorem)) > 0 || may_learn_from_runs(theorem)
 }
 
 look_for_lemmas :: proc() -> (is_worth_it: bool) {

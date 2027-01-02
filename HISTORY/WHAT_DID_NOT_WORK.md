@@ -14,6 +14,14 @@ Some of it was only slow, some of it proved things that are false. The mistake b
   seemed to change everything, and 196 proofs were gone. Such a question needs a set of what was already seen.
 - **A pred and a procedure with one name.** The clause meant one of them and the reader the other. That is refused now.
 - **Checks that believe that two parts agree.** `result == a + b` was exact in one place and wrapped in another, depending on which side was read first. Now it is one more small goal that both are the same.
+- **A proof that was remembered without what it relies on.** After an axiom was changed, the cache still said "proved" for what had used the old one. What a proof rests on belongs into its key, and the same for a remembered failure.
+- **"Nobody else has it."** After `t := s` both have the same map, and a returned slice can be a part of a parameter. Whoever writes to one of them changes the other. Now a value with a map has one owner, and a copy is refused
+  if one of the two can still be changed.
+
+- **`nil` for what isn't a pointer.** The state of a variable said if it is `nil`, and for a union or a map it said nothing. That was read as "it isn't". So after `shape = nil` the branch `if shape == nil` was never
+  taken, and `ensures result == 2` was proved for a procedure that returns 1. Now "nobody knows" and "never" are two different answers.
+- **A given procedure with another type than its numbers.** `f: proc(n: Zahl) -> Zahl` was cut to an `int` before and after each call, so for a large `n` two different numbers were the same one. `1 == 2` followed from that.
+- **A parameter that nobody compares with `nil`.** `if n == nil {return 1}; n^ = 2; return 2` was proved to return 2, because pointers were never `nil`. Now they can be, if the code asks.
 
 ## Proofs
 
@@ -25,8 +33,20 @@ Some of it was only slow, some of it proved things that are false. The mistake b
 - **A concrete trace instead of a theorem.** `[0, 1, 0]` was sorted and proved in 42 ms, and that says something about `[0, 1, 0]`.
 - **More time.** It makes "not proved" out of "not proved", later. LeetCode 26 once used 198 seconds without an answer, so there has to be a limit for the work.
 
+- **Opening a recursive pred for every node that a clause speaks about.** Each one makes its children, and those make theirs. Now it is only opened for the nodes of the code, and only at the parameters that change on the way.
+- **Looking at everything in a fixed order.** Z3 can split by the order of the cases instead of by what was useful. For lemmas about nodes that is the difference between 40 s and 2 s. For everything else it lost
+  `registers`, `symbolic` and `string_search`. So only questions about nodes and second attempts do that.
+- **`n + 1` for every `n` that is there.** A pred like `above(x, n + 1)` needs it, but then `n + 2` is there too, and so on. Now only what a recursive call looks at gives a new one.
+- **Joining all ways through a procedure.** A record that is written out and the variable that it came from were joined field by field, and then `buffer_write` was never proved. Ways that come from different loops
+  made `get_token` worse too. Only ways that know the same about the same variables are joined.
+- **Proving only one of several equal checks first, and letting the others wait.** 147 of 167 theorems instead of 153, because the one that waited was often the easy one.
+
 ## Code
 
+- **Stopping somebody that others wait for.** One process compiles the code for all theorems of a file. It was stopped when its own theorem was proved, and the others waited 20 s for a library that never came. One run in
+  14 did that. So it was allowed to finish, and then 14 of 243 folders took 25 s longer: 1prover was done, but one of its processes still waited for a library that was deleted by then, and kept the output open, so `1prover … | less`
+  didn't end. 30 repetitions into a file didn't show that. Now it finishes, holds no pipe and no output that isn't its own, and ends if nobody is there any more. `test/verdicts.py` complains if a run takes longer than it says.
+- **Setting the same thing at every place by hand.** Each new process had to say who its parent is, and two forgot it. `start_process` does it now.
 - **Copies of maps and arrays.** `b := a` copies the head of a map and shares its slots, and when one of them grows, the other reads what was freed. That was the panic in `dynamic_map_internal.odin` which had looked
   like a race for weeks, and later the reason why `try_ideas` lost facts. Whoever puts a struct back uses `own_storage`.
 - **A rewriting for every construct.** `for &x in a`, `p := &a[i]` and `s := a[1:]` each replaced a name by the text that it stood for. Each was right for the cases it was written for, and crashed for the next one. One
@@ -39,7 +59,7 @@ Some of it was only slow, some of it proved things that are false. The mistake b
 ## Speed
 
 All of these were measured and thrown away: structs without holes, `i32` for positions, `#packed`, arrays of fields, one table instead of four maps (all 0 %), one prepared solver for all attempts (2 % less work, some
-proofs later), one Z3 context for each attempt (three proofs lost), Z3 without strings (12 proofs of `colis` lost).
+proofs later), preds with `@(opaque)` that stay closed when a proof only mentions them (0 %), one Z3 context for each attempt (three proofs lost), Z3 without strings (12 proofs of `colis` lost).
 
 ## Working together
 

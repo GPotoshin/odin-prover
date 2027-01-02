@@ -111,6 +111,21 @@ either :: proc(a, b: Term) -> Term {
 	return common if left == not(right) || right == not(left) else and(common, or(left, right))
 }
 
+// What is true on this way and false on all the others. A path also has everything that was assumed on the way, and with a forall in the condition of
+// an if_then_else Z3 gives up. Most of the time the ways come from an 'if', so its condition says enough.
+what_separates :: proc(way: Term, others: []Term) -> Term {
+	parts, separating := conjuncts(way), true_formula
+	search: for other in others {
+		theirs := conjuncts(other)
+		for part in parts do for its in theirs do if part == not(its) || its == not(part) {
+			separating = and(separating, part)
+			continue search
+		}
+		return way
+	}
+	return separating
+}
+
 implies :: proc(a, b: Term) -> Term {
 	if a == true_formula || b == true_formula do return b
 	if a == false_formula do return true_formula
@@ -120,13 +135,31 @@ implies :: proc(a, b: Term) -> Term {
 if_then_else :: proc(condition, a, b: Term) -> Term {
 	if condition == true_formula || a == b do return a
 	if condition == false_formula do return b
-	return z3.mk_ite(z3_context, condition, a, b)
+	if b == false_formula do return and(condition, a)
+	if a == true_formula do return or(condition, b)
+	if !is_made(a) || !is_made(b) do return z3.mk_ite(z3_context, condition, a, b)
+	// Two records become one, so what is the same in both has no cases. Both are written out: what a variable has in a field isn't known to fit, see as_int().
+	fields := make([]Term, argument_count(a), context.temp_allocator)
+	for &field, i in fields do field = if_then_else(condition, argument(a, i), argument(b, i))
+	return apply(function_of(a), ..fields)
 }
 
 equal :: proc(a, b: Term) -> Term {
 	if a == b do return true_formula
-	if ast_kind(a) == .NUMERAL_AST && ast_kind(b) == .NUMERAL_AST do return false_formula
+	if is_one_value(a) && is_one_value(b) do return false_formula
+	for pair in ([2][2]Term{{a, b}, {b, a}}) do if is_one_value(pair[0]) && is_operation(pair[1], z3.OP_ITE) {
+		yes, no := argument(pair[1], 1), argument(pair[1], 2)
+		if is_one_value(yes) || is_one_value(no) do return if_then_else(argument(pair[1], 0), equal(yes, pair[0]), equal(no, pair[0]))
+	}
 	return z3.mk_eq(z3_context, a, b)
+}
+
+// A number, or a member of an enum
+is_one_value :: proc(a: Term) -> bool { return ast_kind(a) == .NUMERAL_AST || is_operation(a, z3.OP_DT_CONSTRUCTOR) && argument_count(a) == 0 }
+
+// A record with the values of its fields. A union has more than one constructor.
+is_made :: proc(a: Term) -> bool {
+	return is_operation(a, z3.OP_DT_CONSTRUCTOR) && argument_count(a) > 0 && z3.get_datatype_sort_num_constructors(z3_context, sort_in(a)) == 1
 }
 
 simplified :: proc(a: Term) -> Term { return z3.simplify(z3_context, a) }
@@ -179,6 +212,64 @@ both_known :: proc(a, b: Term) -> (x, y: i64, known: bool) {
 
 element_at :: proc(elements, index: Term) -> Term { return z3.mk_select(z3_context, elements, index) }
 with_element :: proc(elements, index, element: Term) -> Term { return z3.mk_store(z3_context, elements, index, element) }
+
+Table_Run :: struct {
+	first: i64, // it goes on until the next one begins
+	value: Term,
+}
+
+/*
+table[i], where the table is {0..=127 = 1, 128..=193 = 2, ...} and nobody writes to it. With all of its writes in there Z3 would get them each time
+that something is read, so it gets the runs of equal elements. It is asked first in which half of them i is, and so on.
+*/
+element_in_table :: proc(elements, index: Term) -> Term {
+	LEAST_ELEMENTS :: 8
+	if elements not_in verifier.runs_in_tables {
+		found: map[i64]Term
+		places: [dynamic]i64
+		defer delete(found)
+		defer delete(places)
+		rest := elements
+		for is_operation(rest, z3.OP_STORE) && argument_count(rest) == 3 {
+			place, is_known := known_integer(argument(rest, 1))
+			if !is_known do break
+			if at := i64(place); at not_in found {
+				found[at] = argument(rest, 2)
+				append(&places, at)
+			}
+			rest = argument(rest, 0)
+		}
+		runs: [dynamic]Table_Run
+		if len(places) >= LEAST_ELEMENTS && is_operation(rest, z3.OP_CONST_ARRAY) {
+			outside := argument(rest, 0)
+			slice.sort(places[:])
+			append(&runs, Table_Run{min(i64), outside})
+			for at, i in places {
+				if i > 0 && places[i-1] + 1 < at && runs[len(runs)-1].value != outside do append(&runs, Table_Run{places[i-1] + 1, outside})
+				if runs[len(runs)-1].value != found[at] do append(&runs, Table_Run{at, found[at]})
+			}
+			if runs[len(runs)-1].value != outside do append(&runs, Table_Run{places[len(places)-1] + 1, outside})
+		}
+		verifier.runs_in_tables[elements] = runs[:]
+	}
+	runs := verifier.runs_in_tables[elements]
+	if len(runs) == 0 do return element_at(elements, index)
+	known := verifier.intervals[index] or_else ANYTHING
+	bits := verifier.unsigned_numbers[index]
+	if bits != nil do known = {0, 1 << z3.get_bv_sort_size(z3_context, sort_in(bits)) - 1}
+	if n, is_known := known_integer(index); is_known do known = {n, n}
+	for len(runs) > 1 && i128(runs[1].first) <= known.low do runs = runs[1:]
+	for len(runs) > 1 && i128(runs[len(runs)-1].first) > known.high do runs = runs[:len(runs)-1]
+	search :: proc(runs: []Table_Run, index, bits: Term) -> Term {
+		if len(runs) == 1 do return runs[0].value
+		half := len(runs) / 2
+		first := runs[half].first
+		is_behind := not(z3.mk_bvult(z3_context, bits, z3.mk_unsigned_int64(z3_context, u64(first), sort_in(bits)))) if bits != nil else at_most(int_const(first), index)
+		return if_then_else(is_behind, search(runs[half:], index, bits), search(runs[:half], index, bits))
+	}
+	return search(runs, index, bits)
+}
+
 symbol :: proc(name: string) -> ^z3.Symbol { return z3.mk_string_symbol(z3_context, fmt.ctprint(name)) }
 
 function :: proc(name: string, parameters: []^z3.Sort, result: ^z3.Sort) -> ^z3.Func_Decl {

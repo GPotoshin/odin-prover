@@ -364,7 +364,7 @@ execute_iterations :: proc(loop: Loop, before: [dynamic]State) -> (out: [dynamic
 	candidates := candidates_for(loop, changes, &before[0], is_range)
 	ending: ^Ending
 	if decreases == nil && !is_range && !loop.header.is_known {
-		ending = ending_of_loop(loop, changes, &before[0])
+		ending = ending_of_loop(loop, changes, &before[0], invariants[:])
 		append(&verifier.endings, ending)
 	}
 	depth := len(before[0].env)
@@ -680,14 +680,18 @@ with_fewer_states :: proc(states: [dynamic]State, threshold := MOST_STATES) -> [
 		break
 	}
 	if len(states) <= threshold do return states
-	one: [dynamic]State
-	append(&one, states[0])
-	for state in states[1:] {
-		path := one[0].path
-		if !join_states(&one[0], state, path) do return states
-		one[0].path = either(path, state.path)
+	all: [dynamic]State
+	later: [dynamic]Term
+	#reverse for state, i in states {
+		one := state
+		if len(all) > 0 {
+			if !join_states(&one, all[0], what_separates(state.path, later[:])) do return states
+			one.path = either(state.path, all[0].path)
+			all[0] = one
+		} else do append(&all, one)
+		append(&later, state.path)
 	}
-	return one
+	return all
 }
 
 join_states :: proc(state: ^State, other: State, condition: Term) -> bool {

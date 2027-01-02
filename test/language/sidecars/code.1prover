@@ -1,0 +1,21 @@
+package sidecars
+
+// Lemmas and contracts can be in any order.
+
+@(verify = "code.odin")
+twice :: contract { requires -1000 < x && x < 1000  ensures half(result) == x }
+
+half :: func(x: int) -> int { x / 2 }
+
+@(verify = "code.odin")
+same :: contract { ensures result == (x == y) }
+
+about_twice :: lemma(x: int) { requires -1000 < x && x < 1000  ensures twice(x) == 2 * x }
+reflexive :: lemma(x: Kind) { ensures same(x, x) }
+symmetric :: lemma(x, y: Kind) { requires same(x, y)  ensures same(y, x) }
+
+@(verify = "code.odin")
+sum_of_squares.square :: contract { requires -1000 <= x && x <= 1000  ensures result == x * x && result >= 0 }
+
+@(verify = "code.odin")
+sum_of_squares :: contract { requires -1000 <= x && x <= 1000 && -1000 <= y && y <= 1000  ensures result >= 2 * x * y }

@@ -133,11 +133,12 @@ find_in_cache :: proc(theorem: ^Theorem) -> bool {
 // Without the name of the procedure
 hash_of_body :: proc(theorem: ^Theorem) -> string { return hash_of_code(verifier.cache.tokens, theorem.lit.pos.offset, theorem.lit.end.offset) }
 
-// Any lemma could have helped.
+// Any lemma could have helped, and any axiom.
 certificate_of_failure :: proc(theorem: ^Theorem) -> string {
 	texts: [dynamic]string
 	append(&texts, certificate(theorem))
 	for lemma in verifier.lemma_theorems do append(&texts, whole_text(lemma.lemma))
+	for axiom in verifier.axioms do append(&texts, whole_text(axiom))
 	return hash_of(..texts[:])
 }
 
@@ -224,7 +225,7 @@ take_dependencies :: proc(theorem: ^Theorem, uses, together, axiom_names: []stri
 		if is_found != "" do theorem.found_axioms[used] = true
 		append(&axioms, used)
 	}
-	if len(axioms) > 0 && !slice.contains(calls[:], verifier.about_axioms) do append(&calls, verifier.about_axioms)
+	if verifier.about_axioms != nil && len(axioms) > 0 && !slice.contains(calls[:], verifier.about_axioms) do append(&calls, verifier.about_axioms)
 	theorem.calls, theorem.relies_on, theorem.may_not_end = calls, axioms, may_not_end
 	return true
 }

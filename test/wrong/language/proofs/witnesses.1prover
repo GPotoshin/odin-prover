@@ -1,0 +1,28 @@
+package proofs
+
+// A witness has to be one of them.
+no_nat_wrong :: lemma(n: Nat) {
+	ensures exists k: Nat :: k < n
+	proof { k := n - 1 }
+}
+too_large_wrong :: lemma(n: int) {
+	ensures exists k: int :: k > n
+	proof { k := Zahl(n) + 1 }
+}
+no_int_wrong :: lemma(n: int) {
+	ensures exists k: int :: 2 * k == 2 * n + 1
+	proof { k := Real(n) + 0.5 }
+}
+other_name_wrong :: lemma(n: Nat) {
+	requires n > 3
+	ensures exists k: Nat :: k * k == n
+	proof { k := n }
+}
+in_one_case_wrong :: lemma(a: int) {
+	ensures exists k: int :: k > a && k < 10
+	proof { if a < 9 { k := a + 1 } }
+}
+cases_wrong :: lemma(a, b: int) {
+	ensures max(a, b) >= a && max(a, b) >= b
+	proof { if a < b { assert max(a, b) == b } else if a == b { assert max(a, b) == a } else { assert a < b } }
+}

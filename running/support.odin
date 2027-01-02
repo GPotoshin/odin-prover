@@ -323,6 +323,7 @@ ff_fill :: proc(data: rawptr, info: ^ff_runtime.Type_Info, depth: int, natural :
 		case 21: (^string)(data)^ = "Aπ🦀"; return
 		case 22: (^string)(data)^ = "\xff"; return
 		case 23: (^string)(data)^ = "€"; return
+		case 19, 20: (^string)(data)^ = ff_texts[ff_choose(u64(ff_builtin.len(ff_texts)))]; return
 		}
 		USUAL := "ab c01()"
 		letters := ff_runtime.make([]byte, int(ff_choose(9)))
@@ -466,6 +467,7 @@ ff_product_same :: proc(a, b: $T) -> T where !ff_intrinsics.type_is_matrix(T) { 
 ff_product_mixed :: proc(a: $A, b: $B) -> i128 where A != B, ff_intrinsics.type_is_integer(A), ff_intrinsics.type_is_integer(B) { return ff_times(i128(a), i128(b)) }
 
 ff_count_ones :: proc(a: $T) -> T { return ff_intrinsics.count_ones(a) }
+ff_byte_swap :: proc(a: $T) -> T { return ff_intrinsics.byte_swap(a) }
 ff_count_trailing_zeros :: proc(a: $T) -> T { return ff_intrinsics.count_trailing_zeros(a) }
 ff_count_leading_zeros :: proc(a: $T) -> T { return ff_intrinsics.count_leading_zeros(a) }
 
@@ -593,6 +595,36 @@ ff_clone_data :: proc(data: rawptr, info: ^ff_runtime.Type_Info, seen: ^map[rawp
 	}
 }
 
+// Of two slices, or of a slice and all that the other value has: nothing that the one has is an element of the other.
+ff_is_disjoint :: proc(values: ..any) -> bool {
+	Range :: struct { from, size: uintptr }
+	collect :: proc(data: rawptr, info: ^ff_runtime.Type_Info, ranges: ^[dynamic]Range, depth := 0) {
+		at :: proc(data: rawptr, offset: int) -> rawptr { return rawptr(uintptr(data) + uintptr(offset)) }
+		#partial switch v in ff_runtime.type_info_base(info).variant {
+		case ^ff_runtime.Type_Info_Array: if !ff_is_flat(v.elem) do for i in 0..<v.count do collect(at(data, i * v.elem_size), v.elem, ranges, depth)
+		case ^ff_runtime.Type_Info_Slice, ^ff_runtime.Type_Info_Dynamic_Array:
+			element: ^ff_runtime.Type_Info
+			if slice, is_slice := v.(^ff_runtime.Type_Info_Slice); is_slice do element = slice.elem
+			else do element = v.(^ff_runtime.Type_Info_Dynamic_Array).elem
+			x := (^ff_runtime.Raw_Slice)(data)^ // both begin with the same two fields
+			ff_runtime.append(ranges, Range{uintptr(x.data), uintptr(x.len * element.size)})
+			if !ff_is_flat(element) do for i in 0..<x.len do collect(at(x.data, i * element.size), element, ranges, depth)
+		case ^ff_runtime.Type_Info_Pointer: if x := (^rawptr)(data)^; x != nil && v.elem != nil && depth < 4 do collect(x, v.elem, ranges, depth + 1)
+		case ^ff_runtime.Type_Info_Struct: for i in 0..<int(v.field_count) do collect(at(data, int(v.offsets[i])), v.types[i], ranges, depth)
+		}
+	}
+	for value, i in values do for other in values[:i] {
+		one, rest := value, other
+		if _, is_slice := ff_runtime.type_info_base(ff_builtin.type_info_of(one.id)).variant.(^ff_runtime.Type_Info_Slice); !is_slice do one, rest = other, value
+		its, all: [dynamic]Range
+		collect(one.data, ff_builtin.type_info_of(one.id), &its)
+		collect(rest.data, ff_builtin.type_info_of(rest.id), &all)
+		if ff_builtin.len(its) == 0 || its[0].size == 0 do continue
+		for range in all do if range.size > 0 && range.from < its[0].from + its[0].size && its[0].from < range.from + range.size do return false
+	}
+	return true
+}
+
 ff_is_flat :: proc(info: ^ff_runtime.Type_Info) -> bool {
 	#partial switch _ in ff_runtime.type_info_base(info).variant {
 	case ^ff_runtime.Type_Info_Integer, ^ff_runtime.Type_Info_Boolean, ^ff_runtime.Type_Info_Enum, ^ff_runtime.Type_Info_Rune, ^ff_runtime.Type_Info_Bit_Set, ^ff_runtime.Type_Info_Float: return true
@@ -612,8 +644,8 @@ ff_at_string :: proc(a: string, i: $N) -> u8 { return ff_at_slice(transmute([]u8
 ff_at_array :: proc(a: [$M]$E, i: $N) -> E { a := a; return ff_at_slice(a[:], i) }
 ff_at_matrix :: proc(a: matrix[$R, $C]$E, j: $N) -> [R]E { a := a; if i128(j) < 0 || i128(j) >= i128(C) do ff_lose(); return a[int(j)] if i128(j) >= 0 && i128(j) < i128(C) else {} }
 ff_at_pointer_to_array :: proc(a: ^[$M]$E, i: $N) -> E { return ff_at_slice(a[:], i) }
-ff_at_map :: proc(a: map[$K]$V, key: K) -> V where ff_builtin.size_of(K) >= 0 { return a[key] }
-ff_at_map_exactly :: proc(a: map[$K]$V, key: i128) -> V where K != i128, ff_intrinsics.type_is_integer(K) { return a[ff_element(K, key)] }
+ff_at_map :: proc(a: map[$K]$V, key: K) -> V where !ff_intrinsics.type_is_integer(K) { return a[key] }
+ff_at_map_exactly :: proc(a: map[$K]$V, key: $N) -> V where ff_intrinsics.type_is_integer(K), ff_intrinsics.type_is_integer(N) { return a[ff_element(K, key)] }
 ff_at_pointer_to_map :: proc(a: ^map[$K]$V, key: K) -> V { return a[key] }
 
 ff_list :: proc{ff_list_slice, ff_list_dynamic, ff_list_pointer, ff_list_array, ff_list_string, ff_list_map}
@@ -655,7 +687,7 @@ ff_joined :: proc(x, y: $A/[]$E) -> A {
 }
 ff_nothing_of :: proc(x: $A/[]$E) -> A { return x[:0] }
 
-ff_with_element :: proc{ff_with_element_in_slice, ff_with_element_in_dynamic, ff_with_element_in_array, ff_with_element_in_map}
+ff_with_element :: proc{ff_with_element_in_slice, ff_with_element_in_dynamic, ff_with_element_in_array, ff_with_element_in_map, ff_with_element_in_map_exactly}
 // Odin can't say what a []$E is if this is an argument of a call in a pred that calls itself, but it can for an $A.
 ff_with_element_in_slice :: proc(a: $A/[]$E, i: $N, e: $V) -> A {
 	copied := ff_runtime.make(A, ff_builtin.len(a))
@@ -675,12 +707,18 @@ ff_with_element_in_array :: proc(a: [$M]$E, i: $N, e: $V) -> [M]E {
 ff_it :: #force_inline proc(a: $T) -> T { return a }
 
 ff_element :: proc($E: typeid, e: $V) -> E {
-	when ff_intrinsics.type_is_integer(E) && ff_intrinsics.type_is_integer(V) {
+	when E == FF_Real && V != FF_Real do return ff_real(e)
+	else when ff_intrinsics.type_is_integer(E) && ff_intrinsics.type_is_integer(V) {
 		if i128(E(e)) != i128(e) do ff_lose()
 		return E(e)
 	} else do return e
 }
-ff_with_element_in_map :: proc(a: map[$K]$V, key: K, value: V) -> map[K]V {
+ff_with_element_in_map_exactly :: proc(a: map[$K]$V, key: $N, value: V) -> map[K]V where ff_intrinsics.type_is_integer(K), ff_intrinsics.type_is_integer(N) {
+	copied := ff_clone(a)
+	copied[ff_element(K, key)] = value
+	return copied
+}
+ff_with_element_in_map :: proc(a: map[$K]$V, key: K, value: V) -> map[K]V where !ff_intrinsics.type_is_integer(K) {
 	copied := ff_clone(a)
 	copied[key] = value
 	return copied
@@ -1076,6 +1114,7 @@ ff_is_pure :: proc(f: $T) -> bool {
 FF_CLAUSES :: 1
 ff_tests := []proc() -> bool{}
 ff_letters := []rune{}
+ff_texts := []string{}
 ff_procedure :: proc(i: int) -> (id: typeid, value: rawptr, name: string, is_pure: bool) { return }
 // FF-END
 

@@ -70,9 +70,16 @@ end_now :: proc "contextless" (code: i32 = 0) -> ! { give_all_tokens(); posix._e
 // Like a crash, so it gives its tokens back first
 end_process :: proc(process: Process) { if process > 1 do posix.kill(process, .SIGABRT) }
 
+// What the code of a run prints isn't for anybody.
+hide_output :: proc() {
+	nowhere := posix.open("/dev/null", {.WRONLY})
+	if nowhere < 0 do return
+	posix.dup2(nowhere, posix.STDOUT_FILENO)
+	posix.dup2(nowhere, posix.STDERR_FILENO)
+}
+
 process_id :: proc() -> int { return int(posix.getpid()) }
-parent_id :: proc() -> int { return int(posix.getppid()) }
-is_orphan :: proc(parent: int) -> bool { return parent_id() != parent }
+is_orphan :: proc() -> bool { return started_by != 0 && int(posix.getppid()) != started_by }
 
 write_all :: proc(pipe: Pipe, bytes: []byte) {
 	bytes := bytes
@@ -137,19 +144,28 @@ prepare_for_full_stack :: proc() {
 	posix.sigaltstack(&other, nil)
 }
 
+@(private = "file")
+first_process: posix.pid_t
+
 listen_to_crashes :: proc() {
+	first_process = posix.getpid()
 	prepare_for_full_stack()
 	action := posix.sigaction_t{sa_flags = {.ONSTACK, .RESETHAND}}
 	action.sa_handler = proc "c" (signal: posix.Signal) {
 		// Returning to a faulting instruction can repeatedly raise SIGTRAP.
-		// The parent treats a nonzero worker exit as a failed attempt.
+		// The parent treats a nonzero worker exit as a failed attempt. Nobody else would say that the parent has crashed.
+		@(static, rodata) text := "1prover has crashed. That is a mistake in 1prover, and nothing of this run is a result\n"
+		if posix.getpid() == first_process do posix.write(posix.STDERR_FILENO, raw_data(text), len(text))
 		end_now(1)
 	}
 	for signal in ([]posix.Signal{.SIGSEGV, .SIGBUS, .SIGILL, .SIGABRT, .SIGFPE, .SIGTRAP, .SIGXCPU}) do posix.sigaction(signal, &action, nil)
 }
 
 listen_to_interrupts :: proc() {
-	for signal in ([]posix.Signal{.SIGINT, .SIGTERM}) do posix.signal(signal, proc "c" (_: posix.Signal) { note_interrupt() })
+	for signal in ([]posix.Signal{.SIGINT, .SIGTERM, .SIGHUP}) {
+		before := posix.signal(signal, proc "c" (_: posix.Signal) { note_interrupt() })
+		if before == auto_cast posix.SIG_IGN do posix.signal(signal, before) // nohup
+	}
 }
 
 // Until another program has unlocked it. The system also does that when it ends.

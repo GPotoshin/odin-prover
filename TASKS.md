@@ -5,52 +5,59 @@ Keep this list for open work. Add your name when you take a task and remove it w
 ## Correctness and self-verification
 
 1. **Check types before proof search.** Resolve calls, conversions and overloads once per specialization. Check unused definitions and both arms of conditionals. Make symbolic execution and generated Odin examples consume the same decisions. Extend the [type checks](checks/guards/static_types/types.1prover) with unused bodies, untaken branches and cached results. Follow the [migration order](ARCHITECTURE.md#migration-order).
-2. **Check aliases during replay.** [The example generator](code_of_clauses.odin) emits `true` for `is_disjoint`. Generate shared backing storage and evaluate the actual ranges. Reject a replay if a required precondition cannot be checked. Test slices in records, partially overlapping views and a write through a copied header.
-3. **Prove `limits_of` unconditionally.** The [interval contract](1prover_formalisation/intervals.1prover) still picks up a finite-float condition. Track the fields read through `type` and `verifier.is_small`. Keep the condition on a control that actually reads a potentially nonfinite float. Run `make self` and check the isolated and combined runs.
-4. **Cover the real binding lookup.** Port the [reduced reverse search](playground/small/env/a.odin) to `lookup_position` in [statements.odin](statements.odin). Verify that the result names the last matching binding, or is `-1` when none exists. Include the false control.
-5. **Restore library verification.** In [the UTF-8 contracts](collections/core/unicode/utf8/utf8.1prover), prove the ASCII return, valid result widths and table bounds in `decode_rune_in_bytes`. Its caller `decode_rune_in_string` is blocked. Run `python3 -B checks/run.py ./1prover collections` against both library locations.
+2. **Share memory in generated inputs.** A replay evaluates `is_disjoint` on the actual ranges now ([tests](test/language/one_range/one_range.odin)), but [`ff_fill`](running/support.odin) gives every slice memory of its own. Overlapping parameters are refused before the proof, so this only costs examples. Slices in records and a write through a copied header are the cases to generate.
 
 ## Odin support
 
 - Support [`any` and type assertions](playground/break_features/other/main.odin), including reassignment to a different dynamic type. Keep the false tag checks as controls.
-- Parse the [three-part `#unroll` loop](playground/small/unroll/a.odin). Check `count` and `four` and refute `count_wrong`.
-- Check calls that mutate a link passed from a heap node, as in `node.left = insert(node.left, key)`. Support `^^Node` and `^^int` with checked dereferences. Run [threaded cases c3–c5](playground/threaded/repro.sh).
-- Identify the shape and separation conditions needed for the [red-black rotations](playground/redblack/repro.sh) in c6. Test a valid tree and an aliased counterexample. Generate shared nodes in native replay.
-- For [threaded traversal](playground/threaded/repro.sh) c6–c9, specify which links are children and which are threads. Keep the nil-dereference controls. Isolate output through `core:fmt` so it does not prevent replay of a failing walk.
-- Recheck [red-black case c7](playground/redblack/repro.sh). A bare proof declaration in Odin should yield a parse error at that declaration. The current diagnostic reports an unreadable contract target.
+- `&node.left` as a `^^Node`. Pointers to variables and parameters [work](test/language/pointers_to_pointers/pointers_to_pointers.odin).
+- Nodes of their own in a run: where a clause is about tagged nodes the message still says "the example generator does not construct aliased heaps". Trees without sharing would already help.
+- That `thread_tree` makes what [`threaded`](test/language/heap_nodes/threads/threads.odin) says. Its last write gives a node the thread that was still open, and then the pred is true with another last thread. That needs a lemma about two heaps, and a lemma can't say `old`.
+- The loops of `insert_fixup` and `erase_fixup` in the [red-black tree with colors](test/language/heap_nodes/red_black_colors/red_black_colors.odin) are proved "if it terminates". What gets smaller is the number of nodes above, and no clause can count them yet.
+- `x = f(a) if c else g(a)`, where `f` and `g` change something. The message says so.
+- A `visits` for preds that read a field of something that could be `nil`, or have a `forall`, a `let` or a `switch` in them. An `exists` is fine. The message says which of them it is.
+- Values that are refused today, each with a message: a `typeid` that is only known when the program runs (also `T == int` in code), `[^]T`, `#soa`, `#simd`, quaternions, `context`, `free` of a shared node, `new` of a node with a slice in it.
+- Calls of a procedure that returns a part of its parameter. Inside of the procedure it works, see [arrays](test/wrong/language/arrays/arrays.odin).
+- A range loop up to the largest value of a sized type, like `for i in 0..=255` with a `u8`. Odin makes 256 rounds, so the counter has to leave its type. [sized_loops](test/language/sized_loops/sized_loops.odin) has what works.
+- Package variables that hold a procedure, a pointer that is written through, or a slice that somebody else has too.
 
 ## Blaise
 
-Run `python3 -B playground/blaise/check.py all` with the [Blaise checkout](playground/blaise/FRICTIONS.md) available. Keep the [five strict contracts](playground/blaise/blaise.1prover) as controls.
+`python3 -B playground/blaise/check.py all` proves 41 of the 61 procedures of the [Blaise checkout](playground/blaise/FRICTIONS.md): nearly all of the emitter, the tokenizer, and `next`, `expect` and `allow`. The [five strict contracts](playground/blaise/blaise.1prover) are the controls. What is left:
 
-- In the [emitter contracts](playground/blaise/pending/emitter.1prover), establish the buffer offset bounds required by `bytes.buffer_write` in `emit`. Give the `i32` register and `int` length a common type in `gen_add`. Check the remaining emitter contracts against the [native assertions](playground/blaise/native.odin.in).
-- In the [parser and tokenizer](playground/blaise/pending/open.1prover), handle `default_fatalf` with variadic `any` and a non-returning callback. Finish `statement_list` and keep JSON parseable on failure. Exercise the nested `get_token.skip_whitespace` contract.
-- Remove the dependencies on trusted endian writes from `put_i32`. Recheck `next_rune` and `tokenizer_init` after the UTF-8 proofs pass.
+- **A number with 20 digits** breaks `assert(ok)` in `const_decl`, `var_decl` and `factor`. That is a mistake in Blaise, so they can't be proved as they are.
+- **`gen.pc`.** Every emitter needs `gen.pc < 1 << 31`, and nothing in Blaise limits it. So `term`, `expression` and `condition` ([open.1prover](playground/blaise/pending/open.1prover)) can't promise it to each other. Either Blaise checks it in one place, or the emitters get along without it.
+- `declare`, `procedure_body` and `statement` change fields behind a `^Procedure` or a `^Label` that has no heap tag.
+- `default_fatalf` takes `..any`. `gen_begin_label` assigns to a field of a node with another type. `create_imports` returns a part of a package variable. `main` needs `os.args`, and `compile` a contract for `os.read_entire_file`.
+- The endian writes under `put_i32` are trusted, because they go through a pointer to another type.
 
-## Rectangle proofs · Opus
+## Rectangle proofs
 
-- Finish the [integral proofs](playground/rectangles/integral.1prover). At a six-second work budget, `integral_is_unique`, `zero_has_integral_zero`, `zero_edge_is_zero`, `zero_contour_is_zero` and `table_of_the_gap` remained open. The [zero-function counterexample](playground/rectangles/model_gap.py) must fail certification.
-- Require `is_contour_of` for claims about actual integrals. Keep algebraic identities available for arbitrary edge tables. Construct the partition required by [Cauchy cancellation](playground/rectangles/cauchy.1prover) from differentiability and discharge the regular-term and small-circle assumptions in [the residue results](playground/rectangles/sums.1prover). See the [source map](playground/rectangles/COVERAGE.md).
-- Try the finite-sum induction hypothesis before expanding the edge formulas. Measure whether `combine_totals` is still needed. Run `python3 playground/rectangles/check.py` with both polarities of the controls.
+The diagnostics and the limits are done: `cauchy_has_limit` is an axiom that only counts for who uses it ([limits](test/language/types/limits/limits.1prover)). Keep `combine_totals`. What is left is mathematics:
+
+- Prove existence of [tagged integrals](playground/rectangles/integral.1prover) from continuity and derive the [Cauchy partitions](playground/rectangles/cauchy.1prover) from differentiability.
+- Prove the uniform remainder estimate in [has_primitive](playground/rectangles/fundamental.1prover) for logarithm and angle branches. Connect the principal parts to certified edges. The general residue theorem still needs holomorphic cancellation and the small-circle identity. See the [source map](playground/rectangles/COVERAGE.md).
 
 ## Proof language and trust
 
 - Trace a clause through symbolic execution and the [solver query](solver.odin). Identify facts from the caller, proved lemmas and assumptions. Independently replay one transformation and reject a changed premise.
-- Add checked existential witnesses, local bindings in proof blocks, explicit instantiation and rewriting by a proved equality. Test a midpoint witness and the rectangle sum induction.
 - Exercise pure mathematical functions under quantifiers on collection predicates and tagged sums. Keep purity and termination obligations explicit for Odin callbacks.
-- Warn about a circular specification such as `ensures result == f(x)` on `f` itself when it supplies no independent information.
+- An `@(opaque)` definition is opened together with the ones around it. A recursive pred can't be about a package variable, it needs a parameter for that.
 
 ## Proof coverage
 
 Use [test/STATUS.md](test/STATUS.md) as a dated baseline. Reproduce each failure with the current binary before changing the proof.
 
-- Stabilize `best_seating`, both heap versions of `extract_min`, `explore`, `algo3`, `compile` and `sort` in `verifythis_fm2012_LRS`. Use `-repeat` with fixed budgets and compare the same worker counts.
+- A false lemma can cost the proofs below it. If a theorem is proved with the help of a lemma that fails, it is tried again without it. If it is *not* proved, it isn't tried again, and it should be.
+- What a procedure shows at a `return` isn't known for its next clauses. In the rotations of the [red-black tree](test/language/heap_nodes/red_black_colors/red_black_colors.odin) it took 9 to 20 s with the general clause last, and 4 s with it first.
+- Stabilize `best_seating`, both heap versions of `extract_min` (and `heap_sort` with them), `cross_out` and `euler_sieve`, `sqrt` in `sf`, `of_two` in `list_removal`, `algo3`, `compile`, `initnext`, `transitive_closure` and `sort` in `verifythis_fm2012_LRS`. Use `-repeat` with fixed budgets and compare the same worker counts.
 - Make [edit distance](test/toccata/edit_distance/FRICTIONS.md) insensitive to variable renaming. Check `distance` before and after the rename.
 - Establish the missing rounding facts for [Dekker](test/boldo/dekker/dekker.odin) and [Malcolm](test/boldo/malcolm/malcolm.odin). For [the sieve](test/toccata/sieve/sieve.odin), prove the factor bound for composite integers.
 - Run `-audit:mutations` over the Toccata examples. Separate equivalent edits from changed behaviour that the contracts miss. Add small original programs with independent native controls and extend coverage of Odin's `core:` packages.
 
 ## Engine and performance
 
+- `Everything` with a split by order and without the search for instances is faster for the collections, but it loses `has_value`. Maybe both, one after the other.
 - Move the remaining record, enum and unknown-type solver handles out of shared declarations. Measure setup time and retained memory before adding more arenas. Exercise cancellation and retry with one worker.
 - Exclude handwritten invariants from training candidates when measuring discovery of missing invariants. Compare the learned schedule with the timing table alone.
 - Track one second per 1,000 lines and a 20% reduction in source size against a named baseline. Retire duplicated rules and keep proof outcomes, conditions and diagnostics intact. Use the [measurement procedure](ARCHITECTURE.md#how-to-measure-progress).

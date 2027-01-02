@@ -1,0 +1,88 @@
+package exact_elements
+
+// A run refutes each of them, so a 1 and a 2 have to become exact numbers in there.
+
+Point :: struct { x: Real, n: int }
+Row :: struct { parts: []Real }
+Colour :: enum { Red, Blue }
+
+int_to_int_wrong :: lemma(m: map[int]int) {
+	ensures m[0 := 1][0] == 2
+}
+
+int_to_real_wrong :: lemma(m: map[int]Real) {
+	ensures m[0 := 1][0] == 2
+}
+
+zahl_to_real_wrong :: lemma(m: map[Zahl]Real) {
+	ensures m[0 := 1][0] == 2
+}
+
+only_one_cast_wrong :: lemma(m: map[Zahl]Real) {
+	ensures m[0 := Real(1)][0] == 2
+}
+
+byte_to_byte_wrong :: lemma(m: map[u8]u8) {
+	ensures m[0 := 1][0] == 2
+}
+
+enum_to_real_wrong :: lemma(m: map[Colour]Real) {
+	ensures m[.Red := 1][.Red] == 2
+}
+
+half_wrong :: lemma(m: map[int]Real) {
+	ensures m[0 := 0.5][0] == 2
+}
+
+slice_wrong :: lemma(a: []Real) {
+	requires len(a) > 0
+	ensures a[0] + 1 == 2
+}
+
+changed_slice_wrong :: lemma(a: []Real) {
+	requires len(a) > 0
+	ensures a[0 := 1][0] == 2
+}
+
+array_wrong :: lemma(a: [3]Real) {
+	ensures a[0] < 2
+}
+
+two_arrays_wrong :: lemma(a: [2][2]Real) {
+	ensures a[0][1] == 2
+}
+
+field_of_element_wrong :: lemma(a: []Point) {
+	requires len(a) > 0
+	ensures a[0].x == 2
+}
+
+element_of_field_wrong :: lemma(r: Row) {
+	requires len(r.parts) > 0
+	ensures r.parts[0] == 2
+}
+
+complex_wrong :: lemma(a: []Complex) {
+	requires len(a) > 0
+	ensures a[0] == 2
+}
+
+each_one_wrong :: lemma(a: []Real) {
+	ensures forall x in a :: x == 2
+}
+
+each_index_wrong :: lemma(a: []Real) {
+	ensures forall i in 0..<len(a) :: a[i] == 2
+}
+
+literal_wrong :: lemma(x: Real) {
+	ensures {x, 1}[1] == 2
+}
+
+smaller_one_wrong :: lemma(a: [3]Real) {
+	ensures min(a[0], 1) == 1
+}
+
+one_of_two_wrong :: lemma(a: [3]Real, b: bool) {
+	ensures (a[0] if b else 1) == 1
+}

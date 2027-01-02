@@ -1,0 +1,47 @@
+package proofs
+
+// What gets a name in a proof is tried where the lemma says that there is something.
+
+above :: lemma(n: int) {
+	requires 0 <= n && n < 1000
+	ensures exists k: int :: k * k > n && k < 2000
+	proof { k := n + 1 }
+}
+
+midpoint :: lemma(a, b: Real) {
+	requires a < b
+	ensures exists m: Real :: a < m && m < b && m - a == b - m
+	proof { m := (a + b) / 2 }
+}
+
+// Two at once, and the second one uses the first.
+two_between :: lemma(a, b: Real) {
+	requires a < b
+	ensures exists m, n: Real :: a < m && m < n && n < b && 4 * n == a + 3 * b
+	proof {
+		m := (a + b) / 2
+		n := (m + b) / 2
+	}
+}
+
+root_between :: lemma(x: Real) {
+	requires 0 <= x && x <= 1
+	ensures exists y: Real :: x * x * x <= y * y * y * y && y <= 1
+	proof { y := 1 }
+}
+
+// The right one depends on the case.
+apart :: lemma(a: Real) {
+	ensures exists x: Real :: x * x * x - x == a * a * a - a && x >= 0 || a < 0
+	proof {
+		if a >= 0 { x := a; assert x >= 0 }
+	}
+}
+
+// As in Odin: a ; between two steps and else if
+of_max :: lemma(a, b: int) {
+	ensures max(a, b) >= a && max(a, b) >= b
+	proof {
+		if a < b { assert max(a, b) == b } else if a == b { assert max(a, b) == a; assert a == b } else { assert max(a, b) == a }
+	}
+}

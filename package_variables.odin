@@ -137,6 +137,14 @@ pass_package_variables :: proc(all: []^Theorem) {
 	find_package_variables()
 	if len(verifier.variables) == 0 do return
 	find_changed_variables(all)
+	for changed := true; changed; {
+		changed = false
+		for pred in verifier.preds do if !pred.has_variables do for node in nodes_in(pred.body) {
+			pred.has_variables ||= node.type == .Ident && is_package_variable(node.text)
+			for used in node.meanings do pred.has_variables ||= used.has_variables
+			changed ||= pred.has_variables
+		}
+	}
 	variables: [dynamic]^Package_Variable
 	for declaration in value_decls() do for name in declaration.names do if variable := verifier.variables[plain_name(name)]; variable != nil && variable.declaration == declaration do append(&variables, variable)
 	by_name: map[string]^Theorem
@@ -162,7 +170,15 @@ pass_package_variables :: proc(all: []^Theorem) {
 			}
 		}
 		for ident in find_all(theorem.lit, ^ast.Ident) do if !lengths[ident] do note(theorem, its, variables[:], ident.name)
-		for clause in clauses_of(theorem) do for node in nodes_in(clause.prop) do if node.type == .Ident do note(theorem, its, variables[:], node.text)
+		for clause in clauses_of(theorem) do for node in nodes_in(clause.prop) {
+			if node.type == .Ident do note(theorem, its, variables[:], node.text)
+			used: [dynamic]^Pred
+			for pred in node.meanings do add_once(&used, pred)
+			for i := 0; i < len(used); i += 1 do for part in nodes_in(used[i].body) {
+				if part.type == .Ident do note(theorem, its, variables[:], part.text)
+				for pred in part.meanings do add_once(&used, pred)
+			}
+		}
 		for used, i in its do if used do append(&theorem.own_variables, variables[i].name)
 	}
 	// All procedures of a group get the same ones, because the values decide which one is called.

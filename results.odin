@@ -14,6 +14,7 @@ finish_package :: proc(pkg: ^Package) {
 		write_proved_places(pkg)
 		save_cache(pkg, true)
 	}
+	forget_unused_helpers(pkg)
 	for theorem in verifier.all do finish_log_entry(theorem.entry)
 	for &source in verifier.sources do if source.title != nil {
 		log_to(source.results)
@@ -21,6 +22,19 @@ finish_package :: proc(pkg: ^Package) {
 		finish_log_entry(source.title)
 		finish_log_entry(source.results)
 	}
+}
+
+// With -only, or for one .1prover file, a lemma that somebody else wrote can be tried as a help. If nothing that was asked for relies on it in the
+// end, then it is no news that it couldn't be proved.
+forget_unused_helpers :: proc(pkg: ^Package) {
+	is_asked :: proc(theorem: ^Theorem) -> bool { return source_of(line_of(theorem)).is_asked && is_asked_for(theorem) }
+	is_used: map[^Theorem]bool
+	for other in packages {
+		verifier = &other.verifier
+		for theorem in verifier.all do if is_asked(theorem) do for used in relied_on(theorem) do is_used[used] = true
+	}
+	verifier = &pkg.verifier
+	for theorem in verifier.all do if !is_used[real(theorem)] && !is_asked(theorem) && !theorem.is_about_axioms && !theorem.is_about_definitions do forget_messages(theorem.entry)
 }
 
 find_reliable :: proc(pkg: ^Package) {

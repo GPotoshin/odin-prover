@@ -51,16 +51,17 @@ MAX_TERMS :: 700
 MAX_GUESSES :: 24
 
 explore :: proc(theorem: ^Theorem) -> []string {
-	e := Explorer{random = 88172645463325252}
+	e, texts := Explorer{random = 88172645463325252}, [dynamic]string{}
+	if theorem.lemma == nil do for pred in verifier.preds do if uses_the_heap(theorem, pred) do if text := about_visited(pred); text != "" do append(&texts, text)
 	if theorem.lemma != nil do find_preds(&e, theorem.lemma.body)
 	else {
 		for clause in theorem.spec.clauses do if clause.type == .Requires || clause.type == .Ensures do find_preds(&e, clause.prop)
 		for invariant in verifier.type_invariants do for clause in invariant.clauses do find_preds(&e, clause.prop)
 		is_about_nodes := false
 		for pred in e.preds do for type in pred.types do is_about_nodes ||= pred.recursive && type.is_pointer
-		if !is_about_nodes do return nil
+		if !is_about_nodes do return texts[:]
 	}
-	if len(e.preds) == 0 do return nil
+	if len(e.preds) == 0 do return texts[:]
 	types: [dynamic]string
 	for pred in e.preds {
 		for type in pred.types do if name := name_of_type(pred, type); name != "" && !slice.contains(types[:], name) {
@@ -94,7 +95,6 @@ explore :: proc(theorem: ^Theorem) -> []string {
 		if numbers > 0 do add_sums(&e, size)
 	}
 	slice.stable_sort_by(e.guesses[:], proc(a, b: Guess) -> bool { return a.left.size + a.right.size < b.left.size + b.right.size })
-	texts: [dynamic]string
 	kept, worth: [dynamic]Guess
 	for guess in e.guesses {
 		if len(worth) == 4 * MAX_GUESSES do break
@@ -113,6 +113,46 @@ explore :: proc(theorem: ^Theorem) -> []string {
 	for guess in laws do if text := text_of_guess(guess); text != "" do append(&texts, text)
 	if theorem.lemma != nil do for guess in others do if text := text_of_guess(guess); text != "" && len(texts) < MAX_GUESSES do append(&texts, text)
 	return texts[:]
+}
+
+uses_the_heap :: proc(theorem: ^Theorem, pred: ^Pred) -> bool {
+	if !pred.recursive || pred.is_polymorphic || pred.visits == nil || pred.visits.body == nil do return false
+	for lemma in verifier.lemmas do for node in nodes_in(lemma.body) do if slice.contains(node.meanings, pred.visits) do return false // somebody has written what is worth to know
+	for clause in clauses_of(theorem) do for node in nodes_in(clause.prop) do if slice.contains(node.meanings, pred) do return true
+	return false
+}
+
+/*
+bst :: pred(x: ^Node, low, high: int) { x == nil || low < x.key && x.key < high && bst(x.left, low, x.key) && bst(x.right, x.key, high) }
+
+What it says about its first node is often true for every node that it looks at:
+
+	requires bst(x, low, high) && visits(bst(x, low, high), node_)
+	ensures node_ != nil && low < node_.key && node_.key < high
+*/
+about_visited :: proc(pred: ^Pred) -> string {
+	said :: proc(pred: ^Pred, node: ^Ast_Node) -> ^Ast_Node {
+		asks_itself := false
+		for part in nodes_in(node) do asks_itself ||= slice.contains(part.meanings, pred)
+		#partial switch node.id {
+		case .And: return both(said(pred, first(node)), said(pred, last(node)))
+		case .Or, .Implies: if asks_itself do return both(opposite_of(copy_of_tree(first(node))) if node.id == .Or else copy_of_tree(first(node)), said(pred, last(node)))
+		}
+		return copy_of_tree(node) if !asks_itself else nil
+	}
+	both :: proc(a, b: ^Ast_Node) -> ^Ast_Node { return b if a == nil else a if b == nil else join_nodes(.And, a, b) }
+	says := said(pred, pred.body)
+	count := len(pred.visits.params) - len(pred.visits.lengths) - len(pred.visits.columns)
+	at := -1
+	for name, i in pred.params[:count-1] do if is_into_heap(pred, i) && at < 0 do at = i
+	if says == nil || at < 0 || !mentions(says, pred.params[at]) do return ""
+	params: [dynamic]string
+	found := "node_"
+	for slice.contains(pred.params[:], found) do found = fmt.aprintf("%s_", found)
+	for name, i in pred.params[:count-1] do append(&params, fmt.aprintf("%s: %s", name, text_of_type_name(pred.types[i])))
+	use := fmt.aprintf("%s(%s)", pred.name, strings.join(pred.params[:count-1], ", "))
+	says = with_value(says, pred.params[at], make_node(.Ident, pred.place.line, found))
+	return fmt.aprintf("(%s, %s: %s) {{ requires %s && %s(%s, %s) ensures %s }}", strings.join(params[:], ", "), found, text_of_type_name(pred.types[at]), use, VISITS, use, found, text_of_new_node(says))
 }
 
 find_preds :: proc(e: ^Explorer, node: ^Ast_Node) {

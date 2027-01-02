@@ -270,7 +270,7 @@ Record :: struct {
 	complete, is_checked: bool,
 	unsupported_field: string,
 	unsupported_why: string, // what is wrong with that field, so that a message can name the real cause
-	failed: bool,
+	failed, is_heap: bool,
 	sort: ^z3.Sort,
 	make: ^z3.Func_Decl,
 	getters: []^z3.Func_Decl,
@@ -320,7 +320,7 @@ read_type :: proc(type: ^ast.Expr, pos: tokenizer.Pos) -> (result: ^Type, ok: bo
 			if whole, is_whole := t.elem.derived_expr.(^ast.Map_Type); is_whole do return type_of_pointer((read_type(whole, pos) or_return).record), true
 			if record := record_in_code(t.elem); record != nil && (record.complete || verifier.reading > 0) do return type_of_pointer(record), true
 			if name := plain_name(t.elem); name != "" && verifier.records[name] != nil do break // there is something in it that says more
-			if element := read_type(t.elem, pos) or_return; element.kind != .Slice && element.kind != .Procedure && element.kind != .Pointer do return pointer_type(element), true
+			if element := read_type(t.elem, pos) or_return; element.kind != .Slice && element.kind != .Procedure do return pointer_type(element), true
 		case ^ast.Call_Expr:
 			if record := record_in_code(t); record != nil && (record.complete || record.is_union && verifier.reading > 0) do return type_of_record(record), true
 		case ^ast.Array_Type:
@@ -445,7 +445,9 @@ what_it_is :: proc(type: ^ast.Expr) -> string {
 	case ^ast.Fixed_Capacity_Dynamic_Array_Type: what = "an array with a fixed capacity"
 	case ^ast.Array_Type:     if t.tag != nil do what = fmt.tprintf("an array with %s", quoted(t.tag))
 	}
-	return fmt.tprintf("the type '%s', which is %s,", code_of(type), what) if what != "" else fmt.tprintf("the type '%s'", code_of(type))
+	text := code_of(type)
+	if array, is_array := type.derived_expr.(^ast.Array_Type); is_array && array.tag != nil do text = fmt.tprintf("%s%s", code_of(array.tag), text) // #soa[4]P
+	return fmt.tprintf("the type '%s', which is %s,", text, what) if what != "" else fmt.tprintf("the type '%s'", text)
 }
 
 record_in_code :: proc(expression: ^ast.Expr) -> ^Record {
@@ -689,6 +691,7 @@ read_record :: proc(name: string, arguments: []^Type = nil, type: ^ast.Expr = ni
 		fields: [dynamic]Param
 		heap := false
 		for field in type.fields.list do heap ||= field.tag.text == "`verif:\"heap\"`"
+		record.is_heap = heap
 		for field in type.fields.list {
 			field_type := read_field_type(field.type) if !heap else read_type(field.type, field.pos) or_else nil
 			if field_type == nil {
@@ -720,7 +723,7 @@ read_record :: proc(name: string, arguments: []^Type = nil, type: ^ast.Expr = ni
 	verifier.reading -= 1
 	if verifier.reading == 0 do for changed := true; changed; {
 		changed = false
-		for _, other in verifier.records do for field in other.fields {
+		for _, other in verifier.records do for field in (other.heap_fields if other.is_heap && !other.failed else other.fields) {
 			if other.failed || field.type.record == nil || !field.type.record.failed do continue
 			other.failed, other.complete, changed = true, false, true
 		}
@@ -990,6 +993,37 @@ has_inside :: proc(type: ^Type, kinds: bit_set[Kind], outer: ^Enclosing_Type = n
 	if type.kind == .Record || type.kind == .Union do for field in type.record.fields do if has_inside(field.type, kinds, &here) do return true
 	return type.element != nil && type.kind != .Procedure && has_inside(type.element, kinds, &here)
 }
+// Can a value of this type hold a pointer to something in a variable of the other one? A ^Node can't lead into a Tree that only has pointers to nodes.
+can_lead_into :: proc(type: ^Type, variable: ^Record, outer: ^Enclosing_Type = nil) -> bool {
+	for parent := outer; parent != nil; parent = parent.outer do if parent.type == type do return false
+	here := Enclosing_Type{type, outer}
+	if type.kind == .Unknown do return true
+	if type.kind == .Pointer && (type.record == nil || variable == nil || is_part_of(type.record, variable)) do return true
+	if type.record != nil {
+		if type.record.unsupported_field != "" do return true
+		for fields in ([2][]Param{type.record.fields, type.record.heap_fields}) do for field in fields do if can_lead_into(field.type, variable, &here) do return true
+	}
+	return type.element != nil && type.kind != .Procedure && can_lead_into(type.element, variable, &here)
+}
+
+// The struct itself, what is in it, and what its pointers lead to, apart from nodes with the tag: they are somewhere else, and have an address.
+is_part_of :: proc(part, whole: ^Record) -> bool {
+	inside :: proc(part: ^Record, type: ^Type, outer: ^Enclosing_Type) -> bool {
+		if type.kind == .Unknown do return true
+		if heap_pointer(type) do return false
+		for parent := outer; parent != nil; parent = parent.outer do if parent.type == type do return false
+		here := Enclosing_Type{type, outer}
+		if type.record != nil {
+			if type.record == part || type.record.unsupported_field != "" do return true
+			for field in type.record.fields do if inside(part, field.type, &here) do return true
+		}
+		return type.element != nil && type.kind != .Procedure && inside(part, type.element, &here)
+	}
+	if part == whole || part.is_holder || whole.unsupported_field != "" do return true
+	for field in whole.fields do if inside(part, field.type, nil) do return true
+	return false
+}
+
 has_array :: proc(type: ^Type) -> bool { return has_inside(type, {.Array}) }
 has_pointer :: proc(type: ^Type) -> bool { return has_inside(type, {.Pointer}) }
 has_struct :: proc(type: ^Type) -> bool { return has_inside(type, {.Record, .Pointer, .Union}) }

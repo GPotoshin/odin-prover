@@ -106,6 +106,24 @@ Inside of a pred, a lemma and an axiom, an array has no end. Otherwise each of t
 
 `modifies.odin`. A `Region` is a parameter and the way into it, with the values at the beginning. `change_place` is the only procedure that writes, so that is where a write is compared with the regions. What a callee writes is compared as a whole region. A call and a loop get the opposite for free: outside of the regions everything is as before (`outside_of_regions`). A write that puts back the old value is a write too, because somebody could look in between.
 
+### What a pred says about a heap that has changed
+
+`frames.odin` and `instances.odin`. A recursive pred over nodes is a function of its arguments and of the field maps it reads. After a write it is another question, and three things connect the two:
+
+- **The frame.** If the pred looked at no node that was written to, both answers are the same. `visits` is that set of nodes. With an `exists` in the pred only one direction is known: what was true is still true.
+- **The same question in the other heap.** What is asked in one heap is asked in those before it, for at most 4 heaps in a question (`MOST_HEAPS`).
+- **The next step.** Where a pred hands on `n + 1`, its recursive calls give the new number. A rule for every `n` would never end.
+
+### A clause that nobody wrote
+
+`unsaid.odin`. A procedure that calls itself knows only its own clauses about those calls. If the proof fails, one more clause is tried: that the rest of a slice stays (`modifies`), or that a part is only rearranged (`is_permutation`). It has to be proved like the others, the log names it with `FOUND`, and callers don't know it.
+
+`counting_preds.odin` changes no meaning either: a pred that only goes through a range gets its `forall` only if the recursion fits exactly, and otherwise it stays recursive.
+
+### Who may end a process
+
+`start_process` is the only way to get a process, and it notes who started it (`started_by`). Whoever waits for something asks `is_orphan()`. The process that compiles a library works for all theorems of a file, so the end of one theorem doesn't stop it.
+
 ### A witness is chosen by the caller, for all of them
 
 A `witness` is a value that the proof of a procedure takes as given. The caller shows that one exists with the `requires`. Then the `ensures` hold for every one that fits, and not only for the one that was found, because the procedure was proved for all of them. That is why a witness can't be assigned.
@@ -128,7 +146,11 @@ A child slice has an immutable base and length for each owner. All child slices 
 
 For a finite set of live nodes, `heap_false_count(p.mark)` counts the locations with a false mark. The selector identifies the node type and field, so the count is independent of the current value of `p`. A store updates the count by the old Boolean indicator minus the new one. Writing true twice through aliases decreases it at most once. The starting count is an unknown natural and the resulting count is nonnegative because only live locations can be written. A recursive push decreases this rank even on a cyclic graph. A pop or swing needs a separate measure of the pending work.
 
-The model assumes live, typed nodes and ordinary slice backing storage separate from the node records. It excludes allocation, deallocation, whole-record writes, storage reinterpretation and concurrent mutation. Recursive predicates over arbitrary links cannot rely on structural descent. The list and tree examples instead supply finite order witnesses in their preconditions. The graph examples prove termination, safe access and a marked root. Marking every reachable node and restoring every edge are separate properties. The [native graph test](checks/guards/heap_graphs/main.odin) checks both for all 614,125 ordered three-node graphs with separate child arrays of length zero through three, allowing nil children, cycles and repeated edges.
+The model assumes live, typed nodes and ordinary slice backing storage separate from the node records. `new` and `new_clone` of a node take the next address: a counter for each node type only grows, so a new node differs from all that were there before. It excludes `free`, `new` of a node with a slice field, storage reinterpretation and concurrent mutation.
+
+A predicate that follows the links is the least relation with its rules, over the field maps it reads. So `is_tree(x)` can only hold if there is no circle, and the measure for a loop that descends comes from there. The list and graph examples supply finite order witnesses in their preconditions instead. They prove termination, safe access and a marked root. Marking every reachable node and restoring every edge are further claims.
+
+A procedure that cannot reach a node, by its parameters, its results, package variables or an allocation, has nothing to do with the field maps (`can_reach_nodes`). It can be used in clauses and gets native counterexamples also in a package with tagged records.
 
 [The heap checks](checks/check_heap.py) exercise aliases, overlapping slices, snapshots, calls and loops. They also change one store in each of three temporary copies of the gallery and require the affected proof to fail.
 

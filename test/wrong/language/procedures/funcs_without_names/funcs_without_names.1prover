@@ -1,0 +1,20 @@
+package funcs_without_names
+
+twice :: func(f: proc(n: Nat) -> Real, n: Nat) -> Real { f(n) * 2 }
+
+sum_to :: func(f: proc(n: Nat) -> Real, n: Nat) -> Real { 0 if n == 0 else sum_to(f, n - 1) + f(n - 1) }
+
+with_a_parameter_wrong :: lemma(x: Real) { ensures twice(func(n: Nat) -> Real { x + n }, 3) == 2 * x + 5 }
+
+under_a_forall_wrong :: lemma() { ensures forall x: Real :: twice(func(n: Nat) -> Real { x + n }, 3) == 2 * x + 5 }
+
+constant_sum_wrong :: lemma(x: Real, n: Nat) { ensures sum_to(func(k: Nat) -> Real { x }, n) == n * x + 1 }
+
+// The one for x isn't the one for y.
+other_sum_wrong :: lemma(x, y: Real) { ensures sum_to(func(k: Nat) -> Real { x }, 1) == sum_to(func(k: Nat) -> Real { y }, 1) }
+
+// What is true for each z says nothing that contradicts itself.
+all_sums_wrong :: lemma() {
+	requires forall z: Real :: sum_to(func(k: Nat) -> Real { z }, 2) == 2 * z
+	ensures 1 == 2
+}

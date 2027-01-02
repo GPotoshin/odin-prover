@@ -1,4 +1,4 @@
-// Name helpers: strip the file part of a name, and the package part of it.
+// Name helpers: strip the file part of a name, and the package part of it. And which variable a name means.
 package main
 import "core:strings"
 
@@ -15,3 +15,10 @@ name_in_file :: contract {
 	ensures result == without_file(name[strings.last_index_byte(name, '.') + 1:])
 }
 
+// Which variable a name means: the last one with this name hides all others, as in Odin.
+@(verify = "../statements.odin")
+lookup_position :: contract {
+	ensures result in -1..<len(env)
+	ensures result >= 0 ==> env[result].name == name && forall k in result + 1..<len(env) :: env[k].name != name
+	ensures result < 0 ==> forall k in 0..<len(env) :: env[k].name != name
+}

@@ -33,7 +33,7 @@ def main(binary, *only):
         def write(package, clause, end=""):
             folder = Path(work) / package
             folder.mkdir()
-            text = f"#+feature dynamic-literals\npackage {package}\n" + ('import "core:fmt"\n' if end else "") + declarations + "\n"
+            text = f"#+feature dynamic-literals\npackage {package}\nimport \"base:intrinsics\"\n" + ('import "core:fmt"\n' if end else "") + declarations + "\n"
             text += "".join(f"{clause(name, argument)}{name} :: proc(n: int) -> int {{ {body} }}\n" for name, argument, body, _ in programs)
             (folder / "programs.odin").write_text(text + end)
             return folder

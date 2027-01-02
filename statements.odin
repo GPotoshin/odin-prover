@@ -828,6 +828,14 @@ operator_of :: proc(assignment: tokenizer.Token_Kind) -> tokenizer.Token_Kind {
 	return .Invalid
 }
 
+// Without it a node is a value like a number, and nobody knows who else sees a change of it.
+needs_the_tag :: proc(record: ^Record, what: string, line: int) -> bool {
+	tag :: "`verif:\"heap\"`"
+	link := "next"
+	for field in record.fields do if field.type.kind == .Pointer && field.type.record == record { link = field.name; break }
+	return not_verified_as(.Unsupported, line, "%s needs the tag %s on the pointers in '%s', like in '%s: ^%s %s'", what, tag, record.name, link, record.name, tag)
+}
+
 // Where .x[i] is in something of this type
 path_of_parts :: proc(parts: []^ast.Expr, type: ^^Type, path: ^[dynamic]Step, low: Term, state: ^State, whole: ^ast.Expr) -> (has_index, ok: bool) {
 	for part, j in parts do #partial switch e in part.derived_expr {
@@ -854,6 +862,9 @@ path_of_parts :: proc(parts: []^ast.Expr, type: ^^Type, path: ^[dynamic]Step, lo
 		}
 		field := find_field(type^.record, e.field.name) if has_fields(type^) && !heap_pointer(type^) else -1
 		// everything behind a pointer stays as it is
+		if field < 0 && type^.kind == .Pointer && type^.record != nil && find_field(type^.record, e.field.name) >= 0 {
+			return false, needs_the_tag(type^.record, fmt.tprintf("changing '%s' behind a '^%s'", e.field.name, type^.record.name), whole.pos.line)
+		}
 		if field < 0 do return false, unsupported(whole.pos, "assigning to '%s' of something other than a local struct", e.field.name)
 		append(path, Step{field = field})
 		type^ = type^.record.fields[field].type
@@ -913,6 +924,7 @@ execute_assign :: proc(statement: ^ast.Assign_Stmt, state: ^State) -> (ok: bool)
 			type = value_of_target(state.env[position].value, known.path).type
 			is_behind = state.env[position].is_of_caller || state.env[position].value.kind == .Slice || verifier.theorem.only_elements[state.env[position].name]
 		} else if is_all && !is_behind do return unsupported(lhs.pos, "a change of what is behind '%s', which other pointers can see too,", name)
+		if is_behind do must_not_be_nil(state, name, lhs.pos.line)
 		if position < len(verifier.theorem.params) && !is_behind && (len(parts) == 0 || type.kind != .Slice) do return unsupported(lhs.pos, "assigning to a parameter")
 		if state.env[position].ghost_type != nil do return unsupported(lhs.pos, "assigning to the ghost variable '%s' in the code", name)
 		targets[i].has_index = path_of_parts(parts[:], &type, &path, low, state, lhs) or_return
@@ -999,7 +1011,7 @@ execute_assign :: proc(statement: ^ast.Assign_Stmt, state: ^State) -> (ok: bool)
 		}
 	}
 	if is_swap {
-		swapped := apply(facts_about(before.type.element).is_swapped, before.ast, targets[0].binding.value.ast, targets[0].path[0].index, targets[1].path[0].index, before.len)
+		swapped := apply(facts_about(before.type.element).is_swapped, before.ast, targets[0].binding.value.ast, int_const(0), targets[0].path[0].index, targets[1].path[0].index, before.len)
 		append(&verifier.applied, swapped)
 		assume(state, swapped)
 	}
@@ -1078,9 +1090,8 @@ lookup_position :: proc(env: []Binding, name: string) -> int {
 
 
 fork :: proc(state: ^State, condition: Term) -> (other: State) {
-	other = {path = and(state.path, condition), abstract = state.abstract, round = state.round, memory = state.memory}
-	append(&other.env, ..state.env[:])
-	append(&other.labels, ..state.labels[:])
+	other = state^
+	other.path, other.env, other.labels = and(state.path, condition), slice.clone_to_dynamic(state.env[:]), slice.clone_to_dynamic(state.labels[:])
 	return
 }
 

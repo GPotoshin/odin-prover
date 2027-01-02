@@ -6,7 +6,8 @@ package main
 @(verify = "../unions.odin")
 is_inductive :: contract {
 	requires type != nil
-	ensures result == (type.kind == .Pointer || type.kind == .Union)
+	requires type.kind == .Pointer ==> type.record != nil
+	ensures result == (type.kind == .Union || type.kind == .Pointer && len(type.record.heap_fields) == 0)
 }
 
 @(verify = "../maps.odin")

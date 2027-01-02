@@ -38,7 +38,7 @@ is_fine :: proc(value: Value) -> (fine: Term, ok: bool) {
 
 evaluate_outer :: proc(expression: ^ast.Expr, state: ^State, may_write: bool) -> (value: Value, ok: bool) {
 	call, is_call := strip_parens(expression).derived_expr.(^ast.Call_Expr)
-	if !is_call {
+	if !is_call || call == verifier.done_call {
 		outer := verifier.only_call
 		defer verifier.only_call = outer
 		verifier.only_call = only_call_in(expression, state) if may_write else nil
@@ -72,6 +72,34 @@ only_call_in :: proc(expression: ^ast.Expr, state: ^State) -> ^ast.Call_Expr {
 		if known := lookup(state.env[:], e.name); !is_inside && known != nil && known.value.kind not_in (bit_set[Kind]{.Int, .Sized, .Bool, .Enum}) do return nil
 	}
 	return calls[0] if len(calls) == 1 else nil
+}
+
+/*
+In declare(c, expect(c, .Ident).text) the inner call changes c^, and then the outer one gets it. So the inner one can be executed first, if it is the
+only one and nothing else in there could depend on what it changes: a pointer to the same variable, a constant, or a number that it doesn't know.
+*/
+inner_call :: proc(call: ^ast.Call_Expr, state: ^State) -> (inner: ^ast.Call_Expr) {
+	is_in :: proc(node, outer: ^ast.Node) -> bool { return node.pos.offset >= outer.pos.offset && node.end.offset <= outer.end.offset }
+	for arg in call.args do for one in find_all(arg, ^ast.Call_Expr) do if find_any_procedure(plain_name(one.expr)) != nil {
+		if inner != nil && is_in(one, inner) do continue
+		if inner != nil do return nil
+		inner = one
+	}
+	if inner == nil do return nil
+	names: map[string]bool
+	for ident in find_all(inner, ^ast.Ident) do names[ident.name] = true
+	for arg in call.args {
+		if _, is_pointer := pointed_at(arg, state); is_pointer do continue
+		for part in nodes_in(arg) do #partial switch e in part.derived {
+		case ^ast.Ternary_If_Expr, ^ast.Ternary_When_Expr, ^ast.Or_Else_Expr, ^ast.Or_Return_Expr, ^ast.Or_Branch_Expr, ^ast.Proc_Lit: return nil
+		case ^ast.Binary_Expr: if e.op.kind == .Cmp_And || e.op.kind == .Cmp_Or do return nil
+		case ^ast.Ident:
+			known := lookup(state.env[:], e.name)
+			if is_in(e, inner) || known == nil do continue
+			if names[e.name] || is_package_variable(e.name) || known.value.kind not_in (bit_set[Kind]{.Int, .Sized, .Bool, .Enum}) do return nil
+		}
+	}
+	return
 }
 
 evaluate_as :: proc(expression: ^ast.Expr, state: ^State, type: ^Type, may_write: bool) -> (value: Value, ok: bool) {
@@ -188,6 +216,7 @@ evaluate_expression :: proc(expression: ^ast.Expr, state: ^State) -> (value: Val
 			for ghost in verifier.ghosts do if ghost.name == e.name && is_declared_in(verifier.theorem, e.name) do return {}, not_verified(e.pos.line, "the %s '%s' has the name of a variable in the code, give it another one", "witness" if ghost.is_fixed else "ghost variable", e.name)
 			return {}, unsupported(e.pos, "the ghost variable '%s' in the code", e.name)
 		}
+		must_not_be_nil(state, e.name, e.pos.line)
 		value, ok = name_value(state.env[:], e.name)
 		if ok {
 			if is_gone(value) do return {}, unsupported(e.pos, ABOUT_GONE, e.name)
@@ -275,13 +304,14 @@ evaluate_expression :: proc(expression: ^ast.Expr, state: ^State) -> (value: Val
 			return or_unsupported(coerce(literal, set_type), e.pos, "this bit set")
 		}
 		_, is_array := e.type.derived_expr.(^ast.Array_Type)
-		if other := read_type(e.type, e.pos) or_else nil; !is_array && other != nil do is_array = other.kind == .Slice || other.kind == .Array && !other.is_matrix
+		if !is_array do if other := read_type(e.type, e.pos) or_else nil; other != nil do is_array = other.kind == .Slice || other.kind == .Array && !other.is_matrix
 		if is_array && e.tag == nil do return array_literal(e, state)
 		type := read_type(e.type, e.pos) or_return
 		if is_map_type(type) do return make_map(e, type, state)
 		if type.is_matrix do return matrix_literal(e, type, state)
 		return record_literal(e, type, state)
 	case ^ast.Call_Expr:
+		if e == verifier.done_call do return verifier.done_result, true
 		if _, is_directive := e.expr.derived_expr.(^ast.Basic_Directive); is_directive do if value = constant(e); value.type != nil do return value, true
 		if name := plain_name(e.expr); len(e.args) == 1 && (name == "string" || name == "cstring") && lookup(state.env[:], name) == nil {
 			value = evaluate(e.args[0], state) or_return
@@ -374,7 +404,11 @@ evaluate_expression :: proc(expression: ^ast.Expr, state: ^State) -> (value: Val
 		return or_unsupported(unary(e.op.kind, operand), e.pos, "'%s' on this type", e.op.text)
 	case ^ast.Binary_Expr:
 		for side, i in ([2]^ast.Expr{e.left, e.right}) do if other := strip_parens(e.right if i == 0 else e.left); plain_name(other) == "nil" && (e.op.kind == .Cmp_Eq || e.op.kind == .Not_Eq) {
-			if _, is_variable := pointed_at(side, state); is_variable do return bool_value(false_formula if e.op.kind == .Cmp_Eq else true_formula), true
+			is_nil := is_nil_here(state, plain_name(side))
+			if _, is_variable := pointed_at(side, state); is_nil == nil && is_variable && !is_variable_of_caller(plain_name(side), state) do is_nil = false_formula // &x
+			if is_nil != nil {
+				return bool_value(is_nil if e.op.kind == .Cmp_Eq else not(is_nil)), true
+			}
 		}
 		left := evaluate_side(e.left, state) or_return
 		right: Value
@@ -684,7 +718,6 @@ checked_index :: proc(element: ^ast.Index_Expr, length: Term, state: ^State) -> 
 }
 
 built_in_name :: proc(call: ^ast.Call_Expr) -> string {
-	name := plain_name(call.expr)
-	if selector, is_selector := strip_parens(call.expr).derived_expr.(^ast.Selector_Expr); is_selector && (plain_name(selector.expr) == "intrinsics" || plain_name(selector.expr) == "builtin") do return selector.field.name if is_built_in_call(selector.field.name) else ""
-	return name if is_built_in_call(name) && find_declaration(name) == nil else ""
+	name, is_own := name_of_odin(strip_parens(call.expr))
+	return name if is_own else built_in_behind(plain_name(call.expr))
 }

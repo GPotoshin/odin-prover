@@ -43,9 +43,22 @@ find_changed_ghosts :: proc(theorem: ^Theorem, changes: Changes) -> (is_new: boo
 fresh_ghosts :: proc(state: ^State) -> []Binding {
 	ghosts := make([]Binding, len(verifier.ghosts) + len(verifier.heap_columns))
 	for c, i in verifier.heap_columns do ghosts[len(verifier.ghosts)+i] = {name = c.name, value = fresh(state, c.name, c.type), ghost_type = c.type}
-	for &ghost, i in ghosts[:len(verifier.ghosts)] do ghost = {name = verifier.ghosts[i].name, value = fresh(state, verifier.ghosts[i].name, verifier.ghost_types[i]), ghost_type = verifier.ghost_types[i]}
+	for ghost, i in verifier.ghosts {
+		type := verifier.ghost_types[i]
+		// What is known about its value is only for the ones that have something to do with it.
+		value := fresh(state, ghost.name, type) if is_ghost_of(verifier.theorem, ghost.name) else variable_value(type, fresh_constant(ghost.name, sort_of(type)))
+		ghosts[i] = {name = ghost.name, value = value, ghost_type = type}
+	}
 	for ghost in ghosts do verifier.comes_from_nowhere ||= has_floats(ghost.ghost_type)
 	return ghosts
+}
+
+is_ghost_of :: proc(theorem: ^Theorem, name: string) -> bool {
+	for used in relied_on(theorem) {
+		if used.changed_ghosts[name] do return true
+		for clause in clauses_of(used) do if clause.target == name || clause.prop != nil && mentions(clause.prop, name) do return true
+	}
+	return false
 }
 
 with_ghosts :: proc(params, ghosts: []Binding) -> []Binding { return slice.concatenate([][]Binding{params, ghosts}) }
@@ -53,7 +66,7 @@ with_ghosts :: proc(params, ghosts: []Binding) -> []Binding { return slice.conca
 ghosts_in :: proc(env: []Binding) -> []Binding {
 	ghosts: [dynamic]Binding
 	for ghost in verifier.ghosts do if found := find_ghost(env, ghost.name); found != nil do append(&ghosts, found^)
-	for c in verifier.heap_columns do if found := find_ghost(env, c.name); found != nil do append(&ghosts, found^)
+	append(&ghosts, ..heap_in(env))
 	return ghosts[:]
 }
 

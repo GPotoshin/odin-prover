@@ -37,7 +37,7 @@ part_of_place :: contract {
 // so the F12 blocker (Type has a slice field) no longer applies.
 @(verify = "../bits.odin")
 is_built_in_call :: contract {
-	ensures result == (name == "min" || name == "max" || name == "clamp" || name == "abs" || name == "card" || name == "swizzle" || name == "count_trailing_zeros" || name == "count_leading_zeros" || name == "count_ones" || name == "real" || name == "imag" || name == "conj" || name == "complex" || basic_name(name) != .None)
+	ensures result == (name == "min" || name == "max" || name == "clamp" || name == "abs" || name == "card" || name == "swizzle" || name == "count_trailing_zeros" || name == "count_leading_zeros" || name == "count_ones" || name == "byte_swap" || name == "real" || name == "imag" || name == "conj" || name == "complex" || basic_name(name) != .None)
 }
 
 // Moved up from limits.1prover: a plain string switch, no ^Type parameter.

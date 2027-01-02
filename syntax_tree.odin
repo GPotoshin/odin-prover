@@ -20,6 +20,7 @@ Node_Type :: enum {
 	Rune,
 	Forall, // children: a Var for each variable, the body
 	Exists, // the same
+	Function, // the same, and its type_name is what it returns: func(n: Nat) -> Real { 1 / (n + 1) }
 	Var,    // child: its type
 	Field,  // child: what it is a field of
 	If,     // children: the condition, the value if it is true, the other value
@@ -98,6 +99,7 @@ Traversal_Flag :: enum {
 	Inclusive,
 	Real, // inside of a #Real: what is calculated here is exact, see reals.odin
 	As_Real, // and this is all of it, so its value is a Real
+	Least, // of a recursive set as a measure, see least_steps()
 }
 
 Traversal_Flags :: distinct bit_set[Traversal_Flag; u64]
@@ -137,6 +139,7 @@ Clause :: struct {
 	target: string,
 	conditions: []^ast.Expr,
 	is_new: bool,
+	follows: bool, // from another clause, so it has to be proved, but a call doesn't need it
 }
 
 // name :: pred(params) { body }, and axioms and lemmas, where the body is what they say: requires ==> ensures
@@ -146,6 +149,7 @@ Pred :: struct {
 	text: string,
 	params: [dynamic]string,
 	types: [dynamic]Type_Name,
+	defaults: map[int]^Ast_Node, // n: int = 3, by the number of the parameter
 	result: Type_Name,
 	body, decreases, requires: ^Ast_Node,
 	hints: [dynamic]Clause,
@@ -154,6 +158,7 @@ Pred :: struct {
 	is_built_in, is_opaque, is_abstract: bool,
 	is_constant: bool, // name :: expression
 	is_real: bool, // in an @Verif @Real
+	has_variables: bool, // of the package, or a pred in it has some. So its value isn't only about its arguments
 	using declared: Declared_Pred,
 	using copies: Pred_Copies,
 }
@@ -161,7 +166,7 @@ Pred :: struct {
 Declared_Pred :: struct {
 	declaration, open_declaration, closed_declaration: ^z3.Func_Decl,
 	is_set: bool,
-	steps, next: ^z3.Func_Decl,
+	steps, next, least: ^z3.Func_Decl,
 	columns: [dynamic]string, // of the heap, behind all other parameters, see find_columns()
 	lengths: [dynamic]int, // the slices whose lengths are parameters too, after the ones that are written there
 	param_types: []^Type,
@@ -170,6 +175,9 @@ Declared_Pred :: struct {
 	uses, group: [dynamic]^Pred,
 	called: [dynamic]^Ast_Node, // the procedures that it gets and calls, see called_in()
 	frames: [dynamic]Frame,
+	visits: ^Pred, // which nodes it looks at, see add_visits()
+	walks: int, // of the one that says this: the parameter that goes from node to node, or -1
+	only_if_true: bool, // visits() of a pred with an exists only knows what was read for a witness
 	shrinking: int, // the param that gets smaller, a pointer or an integer
 	can_stay, recursive, failed: bool,
 	why_failed: Failure,
@@ -455,7 +463,12 @@ text_of_new_node :: proc(node: ^Ast_Node, in_real := false) -> string {
 	case node.type == .Rest: return fmt.tprintf("..%s", parts[0])
 	case node.type == .List: return strings.join(parts, ", ", context.temp_allocator)
 	case node.type == .Field: return fmt.tprintf("%s.%s", parts[0], node.text)
+	case node.type == .Behind: return fmt.tprintf("%s^", parts[0])
+	case node.type == .Func && strings.has_suffix(node.text, "#" + VISITS): return fmt.tprintf("%s(%s(%s), %s)", VISITS, node.text[:len(node.text)-len(VISITS)-1], strings.join(parts[:len(parts)-1], ", "), parts[len(parts)-1])
 	case node.type == .Forall || node.type == .Exists: return text_of_quantifier(node, in_real)
+	case node.type == .Function:
+		for var, i in variables_of(node) do parts[i] = fmt.tprintf("%s: %s", var.text, text_of_type_name(var.type_name))
+		return fmt.tprintf("func(%s) -> %s {{ %s }}", strings.join(parts[:len(parts)-1], ", "), text_of_type_name(node.type_name), parts[len(parts)-1])
 	case node.type == .If && len(parts) == 3: return fmt.tprintf("(%s if %s else %s)", parts[1], parts[0], parts[2])
 	case node.id != .None && len(parts) == 1: return fmt.tprintf("%s%s", operators[node.id].text, parts[0])
 	case node.type == .Func && node.text == CALLED: return fmt.tprintf("%s(%s)", parts[0], strings.join(parts[1:], ", "))

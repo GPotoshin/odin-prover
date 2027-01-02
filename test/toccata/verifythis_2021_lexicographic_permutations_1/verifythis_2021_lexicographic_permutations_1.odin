@@ -117,9 +117,7 @@ permut :: proc(a: []int, out: []int, rows: int) -> (result: int) {
 	}
 	result = 1
 	more := next(a)
-	/* @Verif
-	invariant 0 < result && result <= rows
-	*/
+	// 0 < result && result <= rows
 	for result < rows && more {
 		head := result * n
 		for k in 0..<n {

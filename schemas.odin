@@ -22,7 +22,7 @@ Schema :: enum u8 {
 	Quantifier_So_Far, Returned_So_Far, One_More_Round, Requires_For_Rest,
 	Outer_Invariant, Rest_Unchanged, One_Way, In_Step, Not_Faster, Multiple, Ordered, Condition, Same_Factor, Ghost_Sum,
 	Passed, Cut_Off, Both_Ends, Kept_Element, Counted, Written,
-	Same_Answer, Right_For_Rest, Same_Difference, Call_So_Far, In_Progress, Taken_Apart, Rest_Of_List,
+	Same_Answer, Right_For_Rest, Same_Difference, Call_So_Far, In_Progress, Taken_Apart, Rest_Of_List, Rest_Of_Set,
 	Idea,
 }
 
@@ -61,6 +61,7 @@ MEANINGS := [Schema]string{
 	.In_Progress             = "a call of a pred with what is in the variables now",
 	.Taken_Apart             = "x and what f says about the rest of a list make what f says about all of it",
 	.Rest_Of_List            = "the same with an index",
+	.Rest_Of_Set             = "what is left of a tree or a list of nodes is one too",
 	.Idea                    = "an invariant that was put together from the code, see ideas.odin",
 }
 

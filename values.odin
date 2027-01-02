@@ -44,6 +44,7 @@ Binding :: struct {
 	later: ^ast.Stmt, // of a defer, see leave_scope()
 	is_copy: bool, // something else has the same maps, see must_be_only_one()
 	is_of_caller: bool, // it is a pointer to a variable of the caller, and the value is what that has
+	is_nil: Term, // and when the pointer is nil instead, see can_get_nil(). Nothing if it isn't a pointer: a variable of a package can be a union
 }
 
 coerce :: proc(value: Value, type: ^Type) -> (result: Value, ok: bool) {

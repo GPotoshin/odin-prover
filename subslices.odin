@@ -59,6 +59,24 @@ elements_from :: proc(elements, low: Term) -> Term {
 	return part
 }
 
+Moved :: struct { elements, low: Term }
+
+// a and 3 for a[3:], also if an element of it was written after that
+without_low :: proc(elements: Term) -> Moved {
+	for functions in verifier.parts do if is_app_of(elements, functions.from) do return {argument(elements, 0), argument(elements, 1)}
+	if is_operation(elements, z3.OP_STORE) && argument_count(elements) == 3 {
+		inner := without_low(argument(elements, 0))
+		if inner.elements != argument(elements, 0) do return {with_element(inner.elements, moved_by(inner.low, argument(elements, 1)), argument(elements, 2)), inner.low}
+	}
+	return {elements, int_const(0)}
+}
+
+// The index in the whole one. The length of a part can have a case where it isn't possible.
+moved_by :: proc(low, index: Term) -> Term {
+	if is_operation(index, z3.OP_ITE) do return if_then_else(argument(index, 0), moved_by(low, argument(index, 1)), moved_by(low, argument(index, 2)))
+	return simplified(add(low, index))
+}
+
 is_part :: proc(a: Term) -> bool { for functions in verifier.parts do if is_app_of(a, functions.from) do return true; return false }
 
 is_changed_part :: proc(a: Term) -> bool { for functions in verifier.parts do if is_app_of(a, functions.changed) do return true; return false }

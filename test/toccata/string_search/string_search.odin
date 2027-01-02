@@ -11,6 +11,7 @@ package string_search
 
 /* @Verif
 // The pattern is at p in the text
+@(opaque)
 matches :: pred(pat, text: string, p: Zahl) -> bool {
 	0 <= p && p <= len(text) - len(pat) && forall k in 0..<len(pat) :: text[p + k] == pat[k]
 }
@@ -24,7 +25,7 @@ mismatch :: lemma(pat, text: string, j, k: Zahl) {
 skipped :: lemma(pat, text: string, i, step: Zahl, c: u8) {
 	requires 0 <= i && i + len(pat) < len(text) && 0 < step && step <= len(pat) + 1
 	requires c == text[i + len(pat)]
-	requires forall k in 1..<step :: pat[len(pat) - k] != c
+	requires forall j in i+1..<i+step :: pat[len(pat) - (j - i)] != c
 	use forall j in i+1..<i+step :: mismatch(pat, text, j, i + len(pat) - j)
 	ensures forall j in i+1..<i+step :: !matches(pat, text, j)
 }
@@ -126,6 +127,7 @@ search :: proc(pat, text: string, sht: [256]int) -> int {
 		c := text[i + m]
 		step := sht[c] if sht[c] > 0 else m + 1
 		// @Verif assert forall k in 1..<step :: pat[m - k] != c
+		// @Verif assert forall j in i+1..<i+step :: pat[m - (j - i)] != c
 		// @Verif use skipped(pat, text, i, step, c)
 		i += step
 	}

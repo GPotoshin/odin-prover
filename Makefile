@@ -54,7 +54,7 @@ release: z3-check
 # when the example generator and automatic lemmas are disabled.
 .PHONY: wrong
 wrong: 1prover
-	@python3 test/verdicts.py --negative --workers 4 -b 60000
+	@python3 test/verdicts.py --negative --workers 4 -b 60000 -t 900
 
 # Everything in test/, compared with what the notes say is still open. Writes test/STATUS.md if they agree. About seven minutes.
 # `make verdicts VERDICTS_ARGS="--only test/toccata/ropes"` for one folder, and --accept writes what isn't proved into the notes.

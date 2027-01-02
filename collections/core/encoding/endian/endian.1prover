@@ -1,7 +1,7 @@
 package encoding_endian
 
 /*
-Numbers as bytes, the lowest one first ('le') or the highest one first ('be'). The eight procedures that read and write are trusted, because they go through raw_data() and an intrinsic. All others are proved with them.
+Numbers as bytes, the lowest one first ('le') or the highest one first ('be'). The twelve procedures that read and write are trusted, because they go through raw_data() and an intrinsic. All others are proved with them.
 */
 
 @(verify = "core:encoding/endian/endian.odin", code = "469014d79a306e70")

@@ -47,3 +47,9 @@ both_wrong :: lemma() { ensures forall x :: small(x) || large(x) }
 both :: lemma() { ensures forall x: u8 :: small(x) || large(Zahl(x)) }
 inside :: lemma(a: []int, n: int) { requires forall x in a :: x >= 0 && n > 0 requires len(a) > 0 ensures n > 0 }
 */
+
+// @Verif witness low, high: int
+
+// @Verif requires low <= x && x < high
+// @Verif ensures low <= result && result < high
+next_wrong :: proc(x: int) -> int { return x + 1 }

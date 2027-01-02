@@ -57,7 +57,7 @@ difference :: proc(a, b: ^Ast_Node) -> ^Ast_Node {
 }
 
 // What the condition compares: with a < b, b - a could get smaller, and with p != nil the length of p.
-ending_of_loop :: proc(loop: Loop, changes: Changes, state: ^State) -> ^Ending {
+ending_of_loop :: proc(loop: Loop, changes: Changes, state: ^State, invariants: []Clause) -> ^Ending {
 	ending := new(Ending)
 	line := loop.statement.pos.line
 	measure_of :: proc(state: ^State, line: int, low, high: ^ast.Expr, more: string) -> ^Ast_Node {
@@ -120,14 +120,27 @@ ending_of_loop :: proc(loop: Loop, changes: Changes, state: ^State) -> ^Ending {
 		measure := copy_node(set)
 		measure.children[i] = make_node(.Ident, line, name)
 		add_measure(ending, line, fmt.tprintf("%s needs fewer steps,", text_of_node(measure)), measure)
+		pred := set.meanings[0]
+		has_limits := false
+		for _, j in set.children do has_limits ||= j != i && changes_on_the_way(pred, j)
+		if !has_limits || !is_into_heap(pred, i) || !changes_on_the_way(pred, i) do continue
+		least := copy_node(measure)
+		least.traversal_flags += {.Least}
+		add_measure(ending, line, fmt.tprintf("%s with any limits needs fewer steps,", text_of_node(measure)), least)
+	}
+	for set in sets_in(invariants, .Invariant) do for name in changes.names do if mentions(set, name) {
+		add_measure(ending, line, fmt.tprintf("%s needs fewer steps,", text_of_node(set)), set)
+		break
 	}
 	return ending
 }
 
+known_sets :: proc(theorem: ^Theorem) -> []^Ast_Node { return sets_in(theorem.spec.clauses[:], .Requires) }
+
 // What is in a recursive set got there in a number of steps, and what it got there by needs fewer of them.
-known_sets :: proc(theorem: ^Theorem) -> []^Ast_Node {
+sets_in :: proc(clauses: []Clause, type: Clause_Type) -> []^Ast_Node {
 	sets: [dynamic]^Ast_Node
-	for clause in theorem.spec.clauses do if clause.type == .Requires do for node in conjuncts_of_node(clause.prop) {
+	for clause in clauses do if clause.type == type do for node in conjuncts_of_node(clause.prop) {
 		if node.type == .Func && len(node.meanings) == 1 && node.meanings[0].is_set do append(&sets, node)
 	}
 	return sets[:]
