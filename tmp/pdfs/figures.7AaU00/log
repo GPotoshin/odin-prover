@@ -1,0 +1,167 @@
+This is pdfTeX, Version 3.141592653-2.6-1.40.29 (TeX Live 2026) (preloaded format=pdflatex)
+ restricted \write18 enabled.
+entering extended mode
+(./two-questions-about-lines.tex
+LaTeX2e <2025-11-01>
+L3 programming layer <2026-03-20>
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/base/article.cls
+Document Class: article 2025/01/22 v1.4n Standard LaTeX document class
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/base/size10.clo))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/frontendlayer/tikz.st
+y (/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/basiclayer/pgf.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/utilities/pgfrcs.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgfutil-c
+ommon.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgfutil-l
+atex.def)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgfrcs.co
+de.tex
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/pgf.revision.tex)))
+
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/basiclayer/pgfcore.st
+y (/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics/keyval.sty)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics/graphics.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics/trig.sty)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics-cfg/graphics.cfg
+) (/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics-def/pdftex.def
+)))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/systemlayer/pgfsys.st
+y
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/systemlayer/pgfsys.
+code.tex
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgfkeys.c
+ode.tex
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgfkeysli
+braryfiltered.code.tex))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/systemlayer/pgf.cfg
+)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/systemlayer/pgfsys-
+pdftex.def
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/systemlayer/pgfsys-
+common-pdf.def)))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/systemlayer/pgfsyss
+oftpath.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/systemlayer/pgfsysp
+rotocol.code.tex))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/xcolor/xcolor.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics-cfg/color.cfg)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/graphics/mathcolor.ltx))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcore.
+code.tex
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmath.code.t
+ex
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathutil.co
+de.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathparser.
+code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.basic.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.trigonometric.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.random.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.comparison.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.base.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.round.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.misc.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfunctio
+ns.integerarithmetics.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathcalc.co
+de.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmathfloat.c
+ode.tex))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfint.code.te
+x)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorep
+oints.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorep
+athconstruct.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorep
+athusage.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcores
+copes.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcoreg
+raphicstate.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcoret
+ransformations.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcoreq
+uick.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcoreo
+bjects.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorep
+athprocessing.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorea
+rrows.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcores
+hade.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorei
+mage.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcoree
+xternal.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorel
+ayers.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcoret
+ransparency.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorep
+atterns.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/basiclayer/pgfcorer
+df.code.tex)))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/modules/pgfmodulesh
+apes.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/modules/pgfmodulepl
+ot.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/compatibility/pgfcomp
+-version-0-65.sty)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/compatibility/pgfcomp
+-version-1-18.sty))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/utilities/pgffor.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/utilities/pgfkeys.sty
+
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgfkeys.c
+ode.tex))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/pgf/math/pgfmath.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/math/pgfmath.code.t
+ex))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/utilities/pgffor.co
+de.tex))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/frontendlayer/tikz/
+tikz.code.tex
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/libraries/pgflibrar
+yplothandlers.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/modules/pgfmodulema
+trix.code.tex)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/generic/pgf/frontendlayer/tikz/
+libraries/tikzlibrarytopaths.code.tex)))
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/l3backend/l3backend-pdfte
+x.def)
+No file two-questions-about-lines.aux.
+
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/context/base/mkii/supp-pdf.mkii
+[Loading MPS to PDF converter (version 2006.09.02).]
+)
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/epstopdf-pkg/epstopdf-bas
+e.sty
+(/usr/local/Paquets/texlive/2026/texmf-dist/tex/latex/latexconfig/epstopdf-sys.
+cfg)) [1{/usr/local/Paquets/texlive/2026/texmf-var/fonts/map/pdftex/updmap/pdft
+ex.map}] [2] [3] [4] [5] (./two-questions-about-lines.aux) )</usr/local/Paquets
+/texlive/2026/texmf-dist/fonts/type1/public/amsfonts/cm/cmbx12.pfb></usr/local/
+Paquets/texlive/2026/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb></usr
+/local/Paquets/texlive/2026/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi7.pfb
+></usr/local/Paquets/texlive/2026/texmf-dist/fonts/type1/public/amsfonts/cm/cmm
+i9.pfb></usr/local/Paquets/texlive/2026/texmf-dist/fonts/type1/public/amsfonts/
+cm/cmr10.pfb></usr/local/Paquets/texlive/2026/texmf-dist/fonts/type1/public/ams
+fonts/cm/cmr17.pfb></usr/local/Paquets/texlive/2026/texmf-dist/fonts/type1/publ
+ic/amsfonts/cm/cmr6.pfb></usr/local/Paquets/texlive/2026/texmf-dist/fonts/type1
+/public/amsfonts/cm/cmr7.pfb></usr/local/Paquets/texlive/2026/texmf-dist/fonts/
+type1/public/amsfonts/cm/cmr9.pfb></usr/local/Paquets/texlive/2026/texmf-dist/f
+onts/type1/public/amsfonts/cm/cmsy10.pfb></usr/local/Paquets/texlive/2026/texmf
+-dist/fonts/type1/public/amsfonts/cm/cmti10.pfb>
+Output written on two-questions-about-lines.pdf (5 pages, 145386 bytes).
+Transcript written on two-questions-about-lines.log.

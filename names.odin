@@ -20,14 +20,18 @@ find_names :: proc(definitions: ^Definitions) {
 	Name :: struct {
 		name: string,
 		source: ^Source_File,
-		is_private, is_only_here, is_pred, is_variable: bool,
+		is_private, is_only_here, is_pred, is_variable, is_group: bool,
 	}
 	names: [dynamic]Name
 	for value_decl in value_decls() {
 		source := source_of(value_decl.pos.line)
 		// Types written in a .1prover file have no Odin file tags.
 		who := visibility(source.file.tree, value_decl) if source.file != nil else parser.Private_Flag.Public
-		for name in value_decl.names do if plain_name(name) != "_" do append(&names, Name{plain_name(name), source, who != .Public, who == .File, false, can_be_changed(value_decl)})
+		for name, i in value_decl.names do if plain_name(name) != "_" {
+			is_group := false
+			if i < len(value_decl.values) do _, is_group = value_decl.values[i].derived_expr.(^ast.Proc_Group)
+			append(&names, Name{plain_name(name), source, who != .Public, who == .File, false, can_be_changed(value_decl), is_group})
+		}
 	}
 	for named in all_named(definitions) do append(&names, Name{name = named.name, source = source_of(named.line), is_pred = named.kind == .Pred})
 	pkg := verifier.sources[len(verifier.sources)-1].owner
@@ -39,7 +43,11 @@ find_names :: proc(definitions: ^Definitions) {
 	}
 	in_text := make([]string, len(names))
 	for name, i in names {
-		in_text[i] = name.name if name.source.owner == pkg else fmt.aprintf("%s%s", name.source.owner.prefix, name.name)
+		// In core:math, keep Odin's exp, sqrt, etc. qualified even when
+		// checking the package itself. rename_node leaves the corresponding
+		// exact functions in clauses unqualified, as for an imported package.
+		qualify := name.source.owner != pkg || (name.is_group && pkg != nil && pkg.is_collection && is_exact_function(name.name))
+		in_text[i] = fmt.aprintf("%s%s", name.source.owner.prefix, name.name) if qualify else name.name
 		if !name.is_pred && is_in_another_file(name, names[:]) do in_text[i] = fmt.aprintf("%s@%s", in_text[i], filepath.stem(name.source.path))
 		if name.is_variable do in_text[i] = fmt.aprintf("%s%s", in_text[i], PACKAGE_VARIABLE)
 	}

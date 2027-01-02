@@ -70,11 +70,6 @@ sign_bit_i64 :: contract {
 @(verify = "core:math/math.odin")
 sign_bit_int :: contract {
 	ensures result == (x < 0)
-
-	// Blocked: floor_div, floor_mod, gcd, lcm, step all use generic $T where
-	// intrinsics.type_is_integer(T) or type_is_numeric(T). The prover cannot handle
-	// '!=', '==', '<' on generic type parameters: ''!=' doesn't work here, 'y' is T
-	// and '0' is int'. Only concrete-type procedures can be formalised.
 }
 
 // Down to the next integer, also where x / y goes up to 0. It is proved for every type of integers at once.
@@ -83,4 +78,27 @@ floor_div :: contract {
 	requires y != 0 && (y == -1 ==> x != min(T))
 	ensures y > 0 ==> Zahl(result) * y <= x && x < (Zahl(result) + 1) * y
 	ensures y < 0 ==> Zahl(result) * y >= x && x > (Zahl(result) + 1) * y
+}
+
+@(verify = "core:math/math.odin")
+floor_mod :: contract {
+	requires y != 0 && (y == -1 ==> x != min(T))
+	ensures y > 0 ==> 0 <= result && result < y
+	ensures y < 0 ==> y < result && result <= 0
+	ensures result == x % y || Zahl(result) == Zahl(x % y) + y
+}
+
+@(verify = "core:math/math.odin")
+divmod :: contract {
+	requires y != 0 && (y == -1 ==> x != min(T))
+	ensures div == x / y && mod == x % y
+	ensures Zahl(div) * y + mod == x
+}
+
+@(verify = "core:math/math.odin")
+floor_divmod :: contract {
+	requires y != 0 && (y == -1 ==> x != min(T))
+	ensures Zahl(div) * y + mod == x
+	ensures y > 0 ==> 0 <= mod && mod < y
+	ensures y < 0 ==> y < mod && mod <= 0
 }

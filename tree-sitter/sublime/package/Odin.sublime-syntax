@@ -1,0 +1,7 @@
+%YAML 1.2
+---
+name: Odin
+extends: 1prover.sublime-syntax
+file_extensions: [odin]
+scope: source.odin
+version: 2

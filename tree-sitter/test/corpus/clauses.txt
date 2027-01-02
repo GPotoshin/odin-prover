@@ -1,0 +1,344 @@
+==================
+Behind @Verif in a comment
+==================
+ @Verif @Real
+requires 0 <= n && a[n - 1] > 0
+ensures result == old(x) ==> !is_up(a) ==> b
+---
+
+(source_file
+  (verif_mark)
+  (requires_clause
+    (binary_expression
+      (binary_expression
+        (integer)
+        (identifier))
+      (binary_expression
+        (index_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (integer)))
+        (integer))))
+  (ensures_clause
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (call
+          (identifier)
+          (identifier)))
+      (binary_expression
+        (unary_expression
+          (call
+            (identifier)
+            (identifier)))
+        (identifier)))))
+
+==================
+The range takes all of its end, and the forall all that follows
+==================
+ensures x in 0..<n + 1 && forall i in 0..<n, j in i..=n :: a[i] <= a[j] || b
+invariant forall x, k in a :: x > k
+invariant exists n: Nat, m: ^Node :: m.key == n
+---
+
+(source_file
+  (ensures_clause
+    (binary_expression
+      (in_expression
+        (identifier)
+        (range
+          (integer)
+          (binary_expression
+            (identifier)
+            (integer))))
+      (quantifier
+        (binding
+          (identifier)
+          (range
+            (integer)
+            (identifier)))
+        (binding
+          (identifier)
+          (range
+            (identifier)
+            (identifier)))
+        (binary_expression
+          (binary_expression
+            (index_expression
+              (identifier)
+              (identifier))
+            (index_expression
+              (identifier)
+              (identifier)))
+          (identifier)))))
+  (invariant_clause
+    (quantifier
+      (binding
+        (identifier)
+        (identifier)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (invariant_clause
+    (quantifier
+      (binding
+        (identifier)
+        (type_name
+          (identifier)))
+      (binding
+        (identifier)
+        (pointer_type
+          (type_name
+            (identifier))))
+      (binary_expression
+        (field_expression
+          (identifier)
+          (identifier))
+        (identifier)))))
+
+==================
+Values that depend on something
+==================
+ensures result == (1 if a else 2 if b else 3)
+ensures a ? b : c
+ensures switch x in tree { case Leaf, ^Node: 1 case: x.left.(Leaf).n }
+---
+
+(source_file
+  (ensures_clause
+    (binary_expression
+      (identifier)
+      (parenthesized
+        (conditional_expression
+          (integer)
+          (identifier)
+          (conditional_expression
+            (integer)
+            (identifier)
+            (integer))))))
+  (ensures_clause
+    (ternary_expression
+      (identifier)
+      (identifier)
+      (identifier)))
+  (ensures_clause
+    (switch_expression
+      (in_expression
+        (identifier)
+        (identifier))
+      (case
+        (identifier)
+        (pointer_type
+          (type_name
+            (identifier)))
+        (integer))
+      (case
+        (field_expression
+          (variant_expression
+            (field_expression
+              (identifier)
+              (identifier))
+            (type_name
+              (identifier)))
+          (identifier))))))
+
+==================
+What is exact
+==================
+ensures #Real(x + y) < z
+ensures #Real x + y < z
+---
+
+(source_file
+  (ensures_clause
+    (binary_expression
+      (real_expression
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (identifier)))
+  (ensures_clause
+    (real_expression
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (identifier))
+        (identifier)))))
+
+==================
+Places and values
+==================
+modifies a[i:j + 1], p^, q.x, a[:]
+ensures m[k := v][k] == v && s.f[1](x) && t[i, j] == -x.y
+ensures result == Point{1, y = 2} && result != {} && a == []int{1, ..b} && c == .Red
+---
+
+(source_file
+  (modifies_clause
+    (slice_expression
+      (identifier)
+      (identifier)
+      (binary_expression
+        (identifier)
+        (integer)))
+    (dereference
+      (identifier))
+    (field_expression
+      (identifier)
+      (identifier))
+    (slice_expression
+      (identifier)))
+  (ensures_clause
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (index_expression
+            (update_expression
+              (identifier)
+              (identifier)
+              (identifier))
+            (identifier))
+          (identifier))
+        (call
+          (index_expression
+            (field_expression
+              (identifier)
+              (identifier))
+            (integer))
+          (identifier)))
+      (binary_expression
+        (index_expression
+          (identifier)
+          (identifier)
+          (identifier))
+        (unary_expression
+          (field_expression
+            (identifier)
+            (identifier))))))
+  (ensures_clause
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (struct_literal
+              (identifier)
+              (integer)
+              (element
+                (identifier)
+                (integer))))
+          (binary_expression
+            (identifier)
+            (literal)))
+        (binary_expression
+          (identifier)
+          (literal
+            (array_type
+              (type_name
+                (identifier)))
+            (integer)
+            (rest
+              (identifier)))))
+      (binary_expression
+        (identifier)
+        (enum_value
+          (identifier))))))
+
+==================
+Ghosts
+==================
+ghost a, b: int
+ghost m: Zahl = x + 1
+ghost c, d := x, y
+ghost c += 1
+witness low, high: int
+label before_it
+trusted
+decreases n - i, i
+---
+
+(source_file
+  (ghost_clause
+    (identifier)
+    (identifier)
+    (type_name
+      (identifier)))
+  (ghost_clause
+    (identifier)
+    (type_name
+      (identifier))
+    (binary_expression
+      (identifier)
+      (integer)))
+  (ghost_clause
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier))
+  (ghost_clause
+    (identifier)
+    (integer))
+  (witness_clause
+    (identifier)
+    (identifier)
+    (type_name
+      (identifier)))
+  (label_clause
+    (identifier))
+  (trusted_clause)
+  (decreases_clause
+    (binary_expression
+      (identifier)
+      (identifier))
+    (identifier)))
+
+==================
+A procedure without a name
+==================
+ensures sum_to(func(k: Nat) -> Real { x * k }, n) == 0 && has(a, pred(x: int) { x > y })
+ensures pred != nil && func.name == "f"
+---
+
+(source_file
+  (ensures_clause
+    (binary_expression
+      (binary_expression
+        (call
+          (identifier)
+          (function_literal
+            (parameters
+              (parameter
+                (identifier)
+                (type_name
+                  (identifier))))
+            (type_name
+              (identifier))
+            (binary_expression
+              (identifier)
+              (identifier)))
+          (identifier))
+        (integer))
+      (call
+        (identifier)
+        (identifier)
+        (function_literal
+          (parameters
+            (parameter
+              (identifier)
+              (type_name
+                (identifier))))
+          (binary_expression
+            (identifier)
+            (identifier))))))
+  (ensures_clause
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (nil))
+      (binary_expression
+        (field_expression
+          (identifier)
+          (identifier))
+        (string)))))

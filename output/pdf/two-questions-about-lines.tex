@@ -1,0 +1,243 @@
+\documentclass{article}
+\usepackage{tikz}
+
+% Colours used only in the diagrams.
+\definecolor{bluegreen}{HTML}{006C70}
+\definecolor{redbrown}{HTML}{AB431D}
+\definecolor{lightblue}{HTML}{E7F4F2}
+
+\title{What four line axioms leave open}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+A consequence of four axioms must hold in every plane satisfying them.
+In Exercise 4 we can change the answer by changing the plane.
+In Exercise 10 we can change the answer by moving a single line in
+the usual Euclidean plane.
+
+\section*{The four axioms}
+
+\begin{enumerate}
+\item Every line has a point on it and a point off it.
+\item Through any two distinct points there is exactly one line.
+\item Of any three distinct points on a line, exactly one lies strictly
+      between the other two.
+\item Each line divides the points off it into two nonempty, disjoint
+      sides. A segment with both endpoints off the line meets it if and
+      only if its endpoints lie on opposite sides.
+\end{enumerate}
+
+A segment includes its endpoints and all points between them.
+
+\section*{Exercise 4. How many rays?}
+
+Mark three distinct points on a line. How many rays on that line
+have one of the marked points as their origin?
+
+The ray $\overrightarrow{AB}$ starts at $A$ and passes through
+$B \ne A$. It consists of all points $X$ on the line for which $A$
+does not lie strictly between $B$ and $X$. This includes $A$ itself.
+The point $B$ need not be marked.
+
+In the Euclidean plane each mark gives two rays, so the answer is six.
+But Axiom 3 only tells us how to order three points we already have.
+Given $A$ and $B$, it does not say that we can go beyond $A$.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=0.65cm,thick,>=stealth,font=\small]
+  \node at (2.65,0) {Full line};
+  \node at (8.75,0) {Line with an endpoint};
+  \draw[gray,dashed] (7.4,-1) -- (7.4,-3);
+  \foreach \x/\y/\name in {1.3/-1/O,2.65/-2/B,4/-3/C} {
+    \draw[bluegreen,<->] (0,\y) -- (5.3,\y);
+    \fill[redbrown] (\x,\y) circle (2pt) node[above] {$\name$};
+    \draw[bluegreen,->] (7.4,\y) -- (11.4,\y);
+    \fill[bluegreen] (7.4,\y) circle (1.6pt);
+    \fill[redbrown] (\x+6.1,\y) circle (2pt) node[above] {$\name$};
+  }
+  \node at (2.65,-3.8) {$2+2+2=6$};
+  \node at (8.75,-3.8) {$1+2+2=5$};
+\end{tikzpicture}
+\end{center}
+
+\newpage
+\subsection*{A plane in which the answer is five}
+
+Take all points above the horizontal axis and add just the origin.
+Thus our plane is
+\[
+  D = \{(x,y) : y>0\} \cup \{(0,0)\}.
+\]
+For each Euclidean line $L$ containing at least two points of $D$,
+take $L \cap D$ as a line of our plane. Keep the usual meaning of
+betweenness.
+
+\begin{center}
+\begin{tikzpicture}[thick,>=stealth,font=\small]
+  \fill[lightblue] (0,0) rectangle (11.4,2.5);
+  \draw[gray,dashed] (0,0) -- (11.4,0);
+  \draw[->] (2.3,0) -- (2.3,2.5);
+  \foreach \y/\name in {0/O,1/B,2/C}
+    \fill[redbrown] (2.3,\y) circle (2pt) node[above left] {$\name$};
+  \node at (1,1.4) {$y>0$};
+  \node at (3.1,0.5) {$x=0$};
+  \draw (6,0) -- (8.5,2.5) node[below right] {$L$};
+  \draw[bluegreen] (5,2) -- (10,0.5);
+  \fill (5,2) circle (1.6pt) node[above] {$P$};
+  \fill (10,0.5) circle (1.6pt) node[above] {$Q$};
+  \fill[redbrown] (7.3077,1.3077) circle (2pt) node[below] {$S$};
+  \node at (5.7,-0.4) {Only $O$ on the dashed boundary belongs to $D$.};
+\end{tikzpicture}
+\end{center}
+
+Every line contains a point above the axis. A small disk there lies
+in $D$ and meets both sides of the line. This gives Axiom 1 and
+the two nonempty sides in Axiom 4.
+
+Two distinct points of $D$ determine a unique Euclidean line. Its
+intersection with $D$ is a line of our plane, so Axiom 2 holds.
+Three points on it have the same middle point as before, giving Axiom 3.
+
+For Axiom 4, a segment with distinct endpoints in $D$ has at least
+one endpoint above the axis. Every interior point is therefore above
+the axis too. Opposite sides still give a crossing in $D$, as at $S$,
+and points on the same side give none.
+
+On $x=0$, mark $O,B,C$ at heights $0,1,2$. The rays, written as
+intervals of heights, are
+\[
+  \underbrace{[0,\infty)}_{O} \qquad
+  \underbrace{[0,1],\ [1,\infty)}_{B} \qquad
+  \underbrace{[0,2],\ [2,\infty)}_{C}.
+\]
+Only the upward ray starts at $O$. Both planes satisfy all four
+axioms, yet one gives five rays and the other gives six.
+
+\subsection*{An axiom that gives six rays}
+
+\emph{Extension.} For any two distinct points $A$ and $B$, there is
+a point $C$ such that $A$ lies strictly between $B$ and $C$.
+
+To see why this suffices, let $A$ lie on a line $\ell$. Join $A$ to
+a point outside $\ell$ using Axioms 1 and 2. The new line meets
+$\ell$ only at $A$. By Axiom 4, two other points of $\ell$ lie on
+opposite sides of the new line exactly when $A$ lies between them.
+Thus each side determines at most one ray from $A$. Extension supplies
+a point on each side.
+
+Rays from different origins $A$ and $B$ are distinct as well. If one
+ray omits the other origin, the sets already differ. Otherwise extend
+from $A$ past $B$. The new point belongs to the ray from $A$ and
+lies outside the ray from $B$. Hence the three marks give six rays.
+
+\newpage
+\section*{Exercise 10. How many intersections?}
+
+Take ten distinct lines in the Euclidean plane, no two parallel.
+Suppose exactly three of them pass through a common point.
+Does this determine the number of distinct intersection points?
+
+There is a difference between saying that exactly three lines pass
+through a particular point and saying that this is the only point
+where more than two lines meet.
+
+\subsection*{Counting pairs}
+
+There are $10 \cdot 9/2=45$ pairs of lines. Each pair meets once.
+If $m$ lines meet at a point, that point accounts for $m(m-1)/2$
+pairs. In particular, a triple point accounts for three pairs but
+only one point.
+
+If every intersection is either double or triple and there are $t$
+triple points, the number of distinct intersections is
+\[
+  N = 45 - 2t.
+\]
+One triple point gives $43$ intersections. Two give $41$.
+We can realize both cases.
+
+\subsection*{Two examples}
+
+For $i=0,1,\ldots,9$, take the lines $L_i$ given by $y=ix+b_i$.
+The slopes are all different. Only the last intercept changes.
+\[
+\begin{array}{c|rrrrrrrrrr}
+  i & 0&1&2&3&4&5&6&7&8&9 \\ \hline
+  \mbox{First example}  & -2&1&4&9&16&25&36&49&64&81 \\
+  \mbox{Second example} & -2&1&4&9&16&25&36&49&64&79
+\end{array}
+\]
+
+\begin{center}
+\begin{tikzpicture}[x=1.15cm,y=0.8cm,thick,font=\small]
+  \foreach \offset/\b/\heading in {0/2/Three double points,6.1/0/One triple point} {
+    \begin{scope}[xshift=\offset cm]
+      \node at (0,1.7) {\heading};
+      \begin{scope}
+        \clip (-2.25,-2.8) rectangle (2.25,1.2);
+        \fill[lightblue] (-2.25,-2.8) rectangle (2.25,1.2);
+        \draw (-2.25,0) -- (2.25,0);
+        \draw[bluegreen] (-2.25,-3.25) -- (2.25,1.25);
+        \draw[redbrown] (-2.25,{-6.5+\b}) -- (2.25,{2.5+\b});
+      \end{scope}
+      \node at (-1.85,0.4) {$L_7$};
+      \node[bluegreen] at (-1.85,-2.15) {$L_8$};
+      \node[redbrown] at (1,0.82) {$L_9$};
+      \fill[redbrown] (1,0) circle (2.2pt);
+    \end{scope}
+  }
+  \fill[redbrown] (0,0) circle (2.2pt);
+  \fill[redbrown] (-1,-2) circle (2.2pt);
+\end{tikzpicture}
+\end{center}
+
+The diagrams show just $L_7,L_8,L_9$. Lowering $L_9$ makes three
+intersections coincide. To see the picture in these coordinates,
+put $u=x+15$ and $v=y-7x-49$. Then $L_7$ is $v=0$, $L_8$ is $v=u$,
+and $L_9$ changes from $v=2u+2$ to $v=2u$.
+
+\newpage
+\subsection*{Checking all the intersections}
+
+Start with the lines for which $b_i=i^2$. Two such lines with $i<j$
+meet at $(-(i+j),-ij)$. A third line of the same form passes through
+that point only if
+\[
+  k^2-k(i+j)+ij=(k-i)(k-j)=0.
+\]
+This forces $k=i$ or $k=j$. Thus any triple must involve a line
+whose intercept differs from the square of its slope.
+
+In both examples $L_0$ is the line $y=-2$. It passes through the
+intersection of two lines of the original form exactly when $ij=2$.
+The only positive integers $i<j$ satisfying this are $1$ and $2$.
+Thus $L_0,L_1,L_2$ meet at $(-3,-2)$. This is the only triple in
+the first example.
+
+In the second example we lower $L_9$ by two units. For it to pass
+through the intersection of two lines of the original form we need
+\[
+  (9-i)(9-j)=2, \qquad 1 \le i<j \le 8.
+\]
+The factors must be $2$ and $1$, so $i=7$ and $j=8$.
+This gives a second triple at $(-15,-56)$.
+
+Finally, the two changed lines $L_0$ and $L_9$ meet at $(-9,-2)$.
+A third line through this point would require $i(9-i)=2$.
+But $i(9-i)\ge 8$ for $1 \le i \le 8$.
+
+This accounts for every triple. Four lines through a point would
+give four triples, so neither example has such a point.
+The two counts are therefore exactly $43$ and $41$.
+
+\subsection*{What is missing?}
+
+Both examples lie in the same Euclidean plane. The issue here is
+the wording of the exercise. To force the answer $43$, it suffices
+to say that one intersection lies on exactly three lines and every
+other intersection lies on exactly two.
+
+\end{document}

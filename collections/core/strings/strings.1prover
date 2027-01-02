@@ -1,5 +1,7 @@
 package strings
 
+import "core:unicode/utf8"
+
 @(verify = "core:strings/strings.odin")
 has_prefix :: contract {
 	ensures result == (len(s) >= len(prefix) && s[:len(prefix)] == prefix)
@@ -62,4 +64,11 @@ last_index_byte :: contract {
 is_ascii_space :: contract {
 	requires r >= 0
 	ensures result == (r == ' ' || '\t' <= r && r <= '\r')
+}
+
+@(verify = "core:strings/strings.odin")
+rune_count :: contract {
+	ensures res == utf8.runes_from(s, 0)
+	ensures 0 <= res && res <= len(s) && len(s) <= 4*Zahl(res)
+	ensures (forall j in 0..<len(s) :: s[j] < 128) ==> res == len(s)
 }

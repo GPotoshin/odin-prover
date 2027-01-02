@@ -14,7 +14,6 @@ valid_rune :: contract {
 	ensures result == (0 <= r && !(0xd800 <= r && r <= 0xdfff) && r <= 0x10ffff)
 }
 
-//
 @(verify = "core:unicode/utf8/utf8.odin")
 rune_size :: contract {
 	ensures r < 0 ==> result == -1
@@ -30,27 +29,159 @@ rune_size :: contract {
 encode_rune :: contract {
 	ensures 1 <= result1 && result1 <= 4
 	ensures 0 <= c && c <= 127 ==> result1 == 1 && result0[0] == u8(c)
-	ensures 128 <= c && c <= 0x7ff ==> result1 == 2
+	ensures 128 <= c && c <= 0x7ff ==> result1 == 2 && result0[0] == 0xc0 + u8(c/64)
+	ensures result1 >= 2 ==> 0x80 <= result0[1] && result0[1] <= 0xbf
+	ensures result1 >= 3 ==> 0x80 <= result0[2] && result0[2] <= 0xbf
+	ensures result1 == 4 ==> 0x80 <= result0[3] && result0[3] <= 0xbf
 	ensures 0x800 <= c && c <= 0xffff ==> result1 == 3
 	ensures 0x10000 <= c && c <= 0x10ffff ==> result1 == 4
+	ensures 0x800 <= c && c <= 0xffff && !(0xd800 <= c && c <= 0xdfff) ==> result0[0] == 0xe0 + u8(c / 4096)
+	ensures result1 == 4 ==> result0[0] == 0xf0 + u8(c / 262144)
+	ensures 128 <= c && c <= 0x10ffff && !(0xd800 <= c && c <= 0xdfff) ==> result0[result1-1] == 0x80 + u8(c % 64)
+	ensures 0x800 <= c && c <= 0x10ffff && !(0xd800 <= c && c <= 0xdfff) ==> result0[result1-2] == 0x80 + u8((c / 64) % 64)
+	ensures result1 == 4 ==> result0[1] == 0x80 + u8((c / 4096) % 64)
 	ensures c < 0 || 0x10ffff < c || (0xd800 <= c && c <= 0xdfff) ==> result1 == 3 && result0[0] == 0xef && result0[1] == 0xbf && result0[2] == 0xbd
+}
+
+// Zero means that this byte cannot start a UTF-8 encoding.
+lead_width :: func(b: u8) -> int {
+	1 if b < 0x80 else 2 if 0xc2 <= b && b <= 0xdf else
+	3 if 0xe0 <= b && b <= 0xef else 4 if 0xf0 <= b && b <= 0xf4 else 0
+}
+
+continuation :: pred(b: u8) { 0x80 <= b && b <= 0xbf }
+
+// Exclude overlong encodings, surrogates and values above U+10FFFF.
+second_byte :: pred(a,b: u8) {
+	continuation(b) &&
+	(a != 0xe0 || b >= 0xa0) && (a != 0xed || b <= 0x9f) &&
+	(a != 0xf0 || b >= 0x90) && (a != 0xf4 || b <= 0x8f)
+}
+
+encoding_at :: pred(s: string, i: int) {
+	0 <= i && i < len(s) &&
+	lead_width(s[i]) > 0 && i + lead_width(s[i]) <= len(s) &&
+	(lead_width(s[i]) < 2 || second_byte(s[i], s[i+1])) &&
+	(lead_width(s[i]) < 3 || continuation(s[i+2])) &&
+	(lead_width(s[i]) < 4 || continuation(s[i+3]))
+}
+
+// Positional value of the payload bits. A bad or absent encoding decodes
+// to U+FFFD. Its width distinguishes an error from a literal U+FFFD.
+decoded :: func(s: string) -> rune {
+	0xfffd if !encoding_at(s, 0) else
+	rune(s[0]) if s[0] < 0x80 else
+	rune(s[0] - 0xc0)*64 + rune(s[1] - 0x80) if s[0] < 0xe0 else
+	rune(s[0] - 0xe0)*4096 + rune(s[1] - 0x80)*64 + rune(s[2] - 0x80) if s[0] < 0xf0 else
+	rune(s[0] - 0xf0)*262144 + rune(s[1] - 0x80)*4096 + rune(s[2] - 0x80)*64 + rune(s[3] - 0x80)
+}
+
+consumed :: func(s: string) -> int {
+	0 if len(s) == 0 else lead_width(s[0]) if encoding_at(s, 0) else 1
 }
 
 // Whatever is in there, at least one byte is taken, and never more than there are. What isn't UTF-8 is U+FFFD, and it is one byte long.
 @(verify = "core:unicode/utf8/utf8.odin")
 decode_rune_in_bytes :: contract {
+	ensures result0 == decoded(string(s)) && result1 == consumed(string(s))
 	ensures len(s) == 0 ==> result0 == 0xfffd && result1 == 0
 	ensures len(s) > 0 ==> 1 <= result1 && result1 <= 4 && result1 <= len(s)
 	ensures len(s) > 0 && s[0] < 0x80 ==> result0 == rune(s[0]) && result1 == 1
-	ensures 0 <= result0 && result0 <= 0x10ffff
+	ensures 0 <= result0 && result0 <= 0x10ffff && !(0xd800 <= result0 && result0 <= 0xdfff)
 	ensures result0 == 0xfeff ==> result1 == 3
 }
 
 @(verify = "core:unicode/utf8/utf8.odin")
 decode_rune_in_string :: contract {
+	ensures result0 == decoded(s) && result1 == consumed(s)
 	ensures len(s) == 0 ==> result0 == 0xfffd && result1 == 0
 	ensures len(s) > 0 ==> 1 <= result1 && result1 <= 4 && result1 <= len(s)
 	ensures len(s) > 0 && s[0] < 0x80 ==> result0 == rune(s[0]) && result1 == 1
-	ensures 0 <= result0 && result0 <= 0x10ffff
+	ensures 0 <= result0 && result0 <= 0x10ffff && !(0xd800 <= result0 && result0 <= 0xdfff)
 	ensures result0 == 0xfeff ==> result1 == 3
+}
+
+// An ill-formed byte produces one replacement rune and consumes one byte.
+runes_from :: func(s: string, i: int) -> Nat {
+	decreases len(s) - i
+	0 if i < 0 || i >= len(s) else
+	1 + runes_from(s, i + (lead_width(s[i]) if encoding_at(s,i) else 1))
+}
+
+valid_from :: pred(s: string, i: int) {
+	decreases len(s) - i
+	i == len(s) || (encoding_at(s,i) && valid_from(s, i + lead_width(s[i])))
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+rune_count_in_bytes :: contract {
+	ensures result == runes_from(string(s), 0)
+	ensures 0 <= result && result <= len(s) && len(s) <= 4*Zahl(result)
+	ensures (forall j in 0..<len(s) :: s[j] < 128) ==> result == len(s)
+	loop 1 {
+		invariant runes_from(string(s), 0) == count + runes_from(string(s), i)
+		invariant 0 <= count && count <= i && i <= n && i <= 4*Zahl(count)
+		invariant (forall j in 0..<len(s) :: s[j] < 128) ==> count == i
+	}
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+rune_count_in_string :: contract {
+	ensures result == runes_from(s, 0)
+	ensures 0 <= result && result <= len(s) && len(s) <= 4*Zahl(result)
+	ensures (forall j in 0..<len(s) :: s[j] < 128) ==> result == len(s)
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+decode_last_rune_in_bytes :: contract {
+	ensures len(s) == 0 ==> result0 == 0xfffd && result1 == 0
+	ensures len(s) > 0 ==> 1 <= result1 && result1 <= 4 && result1 <= len(s)
+	ensures len(s) > 0 && s[len(s)-1] < 128 ==> result0 == rune(s[len(s)-1]) && result1 == 1
+	ensures 0 <= result0 && result0 <= 0x10ffff && !(0xd800 <= result0 && result0 <= 0xdfff)
+	loop 1 { invariant -1 <= start && start < end }
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+rune_at :: contract {
+	requires 0 <= byte_index && byte_index <= len(s)
+	ensures result == decoded(s[byte_index:])
+	ensures byte_index == len(s) ==> result == 0xfffd
+	ensures byte_index < len(s) && s[byte_index] < 128 ==> result == rune(s[byte_index])
+	ensures 0 <= result && result <= 0x10ffff
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+decode_last_rune_in_string :: contract {
+	ensures len(s) == 0 ==> result0 == 0xfffd && result1 == 0
+	ensures len(s) > 0 ==> 1 <= result1 && result1 <= 4 && result1 <= len(s)
+	ensures len(s) > 0 && s[len(s)-1] < 128 ==> result0 == rune(s[len(s)-1]) && result1 == 1
+	ensures 0 <= result0 && result0 <= 0x10ffff && !(0xd800 <= result0 && result0 <= 0xdfff)
+}
+
+// A full rune is one that can already be decoded, including a known
+// error. Only a proper prefix of a legal encoding needs another byte.
+needs_more :: pred(s: string) {
+	len(s) == 0 || (len(s) < lead_width(s[0]) &&
+		(len(s) < 2 || second_byte(s[0], s[1])) &&
+		(len(s) < 3 || continuation(s[2])))
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+full_rune_in_bytes :: contract {
+	ensures result == !needs_more(string(b))
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+full_rune_in_string :: contract {
+	ensures result == !needs_more(s)
+}
+
+@(verify = "core:unicode/utf8/utf8.odin")
+valid_string :: contract {
+	ensures result == valid_from(s, 0)
+	ensures (forall j in 0..<len(s) :: s[j] < 128) ==> result
+	loop 1 {
+		invariant 0 <= i && i <= n
+		invariant valid_from(s, 0) == valid_from(s, i)
+	}
 }

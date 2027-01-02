@@ -1,0 +1,19 @@
+{
+  "grammars": [
+    {
+      "name": "oneprover",
+      "camelcase": "Oneprover",
+      "title": "1prover",
+      "scope": "source.1prover",
+      "file-types": ["1prover"],
+      "injection-regex": "^(1prover|oneprover)$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "The clauses of 1prover, a verifier for Odin",
+    "links": { "repository": "https://github.com/GPotoshin/odin-prover" }
+  },
+  "bindings": {}
+}

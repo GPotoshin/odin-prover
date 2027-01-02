@@ -821,6 +821,7 @@ test/wrong/                claims that are false, and may not be proved
 collections/               contracts for Odin's core: and base: sources
 1prover_formalisation/     the verifier's own contracts
 checks/                    tests of the verifier itself
+tree-sitter/               colors for .1prover files and @Verif comments
 HISTORY/                   what was tried, and what didn't work
 ```
 

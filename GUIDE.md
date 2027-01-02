@@ -90,6 +90,7 @@ odin build . -debug -extra-linker-flags:"-lc++" -out:/tmp/1prover-debug && codes
 - All `.odin` files of a folder are one package. Each experiment needs a folder of its own, outside of the root: there it breaks the build. `playground/` is meant for that, and git ignores what is in it.
 - After linking, macOS wants a signature: `codesign -s - -f NAME`. Without it the binary dies with exit code 139 and prints nothing. `make` does it.
 - `learning/network.bin` and `built_in.1prover` are compiled in, so they only change something after a build.
+- A new word or operator in `clause_parser.odin` also belongs in `tree-sitter/grammar.js`. `python3 tree-sitter/check.py` finds what is missing.
 - What a func returns is only known if it is opened. `-> int` overflows as in Odin, `-> Zahl` and `-> Nat` are exact.
 - `a + 1` in a clause is Odin's sum too. Compared with a `Zahl` it has to be shown that it doesn't overflow.
 - `a[i]`, `x / y` and `m[k]` in a `requires` or an `ensures` need what makes them defined, before them and in the same clause or in an earlier one.

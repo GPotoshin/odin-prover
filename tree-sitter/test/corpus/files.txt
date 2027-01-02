@@ -1,0 +1,313 @@
+==================
+Definitions
+==================
+package p
+import "core:slice"
+N :: 5
+limit: int : 2 * N
+Tree :: union #no_nil { Leaf, Node }
+Node :: struct($T: typeid) { left, right: ^Node `verif:"heap"`, value: T }
+Color :: enum u8 { Red, Black = 2 }
+Table :: map[string][]int
+@(opaque)
+up :: pred(a: [$N]$T, from := 0, to: int = N) -> bool where N > 0 { decreases to - from  (a[0] == 1) || up(a, 1) }
+@(abstract)
+value :: func(x: T) -> proc(n: int) -> pkg.Real
+size :: func{size_of_int, other.size}
+label :: func(x: int) -> int { y := x  return y }
+---
+
+(source_file
+  (package_declaration
+    (identifier))
+  (import_declaration
+    (string))
+  (constant_definition
+    (identifier)
+    (integer))
+  (constant_definition
+    (identifier)
+    (type_name
+      (identifier))
+    (binary_expression
+      (integer)
+      (identifier)))
+  (type_definition
+    (identifier)
+    (union_type
+      (directive)
+      (type_name
+        (identifier))
+      (type_name
+        (identifier))))
+  (type_definition
+    (identifier)
+    (struct_type
+      (parameters
+        (parameter
+          (identifier)
+          (type_name
+            (identifier))))
+      (field
+        (identifier)
+        (identifier)
+        (pointer_type
+          (type_name
+            (identifier)))
+        (string))
+      (field
+        (identifier)
+        (type_name
+          (identifier)))))
+  (type_definition
+    (identifier)
+    (enum_type
+      (type_name
+        (identifier))
+      (identifier)
+      (identifier)
+      (integer)))
+  (type_definition
+    (identifier)
+    (map_type
+      (type_name
+        (identifier))
+      (array_type
+        (type_name
+          (identifier)))))
+  (pred_definition
+    (attribute)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (array_type
+          (identifier)
+          (polymorphic_type
+            (identifier))))
+      (parameter
+        (identifier)
+        (integer))
+      (parameter
+        (identifier)
+        (type_name
+          (identifier))
+        (identifier)))
+    (type_name
+      (identifier))
+    (where_clause
+      (binary_expression
+        (identifier)
+        (integer)))
+    (body
+      (decreases_clause
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (binary_expression
+        (parenthesized
+          (binary_expression
+            (index_expression
+              (identifier)
+              (integer))
+            (integer)))
+        (call
+          (identifier)
+          (identifier)
+          (integer)))))
+  (func_definition
+    (attribute)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_name
+          (identifier))))
+    (procedure_type
+      (parameters
+        (parameter
+          (identifier)
+          (type_name
+            (identifier))))
+      (type_name
+        (qualified_name
+          (identifier)
+          (identifier)))))
+  (group_definition
+    (identifier)
+    (identifier)
+    (qualified_name
+      (identifier)
+      (identifier)))
+  (func_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_name
+          (identifier))))
+    (type_name
+      (identifier))
+    (body
+      (let
+        (identifier)
+        (identifier))
+      (identifier))))
+
+==================
+In a proof an 'if' on a new line is a step
+==================
+l :: lemma(x: int) {
+	requires x > 0
+	ensures up(x) if x > 1 else down(x)
+	proof {
+		y := x if x > 2 else 3
+		use up_at(y)
+		if x > 3 && y == 1 { assert x > 2; use f(x) }
+		else if b { use g(x) }
+		else { }
+		assert x
+			== y
+	}
+}
+---
+
+(source_file
+  (lemma_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_name
+          (identifier))))
+    (lemma_body
+      (requires_clause
+        (binary_expression
+          (identifier)
+          (integer)))
+      (ensures_clause
+        (conditional_expression
+          (call
+            (identifier)
+            (identifier))
+          (binary_expression
+            (identifier)
+            (integer))
+          (call
+            (identifier)
+            (identifier))))
+      (proof
+        (proof_block
+          (let
+            (identifier)
+            (conditional_expression
+              (identifier)
+              (binary_expression
+                (identifier)
+                (integer))
+              (integer)))
+          (use_clause
+            (call
+              (identifier)
+              (identifier)))
+          (proof_if
+            (binary_expression
+              (binary_expression
+                (identifier)
+                (integer))
+              (binary_expression
+                (identifier)
+                (integer)))
+            (proof_block
+              (assert_clause
+                (binary_expression
+                  (identifier)
+                  (integer)))
+              (use_clause
+                (call
+                  (identifier)
+                  (identifier))))
+            (proof_if
+              (identifier)
+              (proof_block
+                (use_clause
+                  (call
+                    (identifier)
+                    (identifier))))
+              (proof_block)))
+          (assert_clause
+            (binary_expression
+              (identifier)
+              (identifier))))))))
+
+==================
+A contract
+==================
+@(verify = "core:slice/sort.odin", code = "0123")
+outer.inner :: contract {
+	@Real
+	small :: pred(x: int) { x < 3 }
+	requires before > 0
+	loop 1 { invariant 0 <= low }
+	loop name { decreases n }
+	before "a[j] = x" 2 { assert a[j] == loop }
+}
+---
+
+(source_file
+  (contract
+    (verify_attribute
+      (string)
+      (string))
+    (identifier)
+    (identifier)
+    (real_mark)
+    (pred_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type_name
+            (identifier))))
+      (body
+        (binary_expression
+          (identifier)
+          (integer))))
+    (requires_clause
+      (binary_expression
+        (identifier)
+        (integer)))
+    (loop_part
+      (integer)
+      (invariant_clause
+        (binary_expression
+          (integer)
+          (identifier))))
+    (loop_part
+      (identifier)
+      (decreases_clause
+        (identifier)))
+    (before_part
+      (string)
+      (integer)
+      (assert_clause
+        (binary_expression
+          (index_expression
+            (identifier)
+            (identifier))
+          (identifier))))))
+
+==================
+A place with a line
+==================
+@(Verify=search.odin:binary_search:5#1a2b)
+invariant 0 <= low
+---
+
+(source_file
+  (place
+    (path))
+  (invariant_clause
+    (binary_expression
+      (integer)
+      (identifier))))

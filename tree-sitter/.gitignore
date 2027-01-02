@@ -1,0 +1,5 @@
+# tree-sitter build
+*.so
+*.dylib
+*.wasm
+build/

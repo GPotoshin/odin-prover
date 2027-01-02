@@ -1,0 +1,48 @@
+%YAML 1.2
+---
+# The colors come from tree-sitter, see oneprover.py. This only tells Sublime what is a comment, a string and a definition.
+name: 1prover
+file_extensions: [1prover]
+scope: source.1prover
+version: 2
+
+contexts:
+  main:
+    - match: //
+      scope: comment.line.double-slash punctuation.definition.comment
+      push:
+        - meta_scope: comment.line.double-slash
+        - match: $\n?
+          pop: 1
+    - match: /\*
+      scope: punctuation.definition.comment.begin
+      push: block_comment
+    - match: '"'
+      scope: punctuation.definition.string.begin
+      push:
+        - meta_scope: string.quoted.double
+        - match: \\.
+          scope: constant.character.escape
+        - match: '"|$'
+          scope: punctuation.definition.string.end
+          pop: 1
+    - match: '`'
+      scope: punctuation.definition.string.begin
+      push:
+        - meta_scope: string.quoted.other
+        - match: '`'
+          scope: punctuation.definition.string.end
+          pop: 1
+    - match: "'(?:[^'\\\\]|\\\\.[^']*)'"
+      scope: string.quoted.single
+    - match: ^\s*([\w.]+)\s*(?=::\s*(?:pred|func|lemma|axiom|contract|proc|struct|enum|union|bit_field)\b)
+      captures:
+        1: entity.name.function
+
+  block_comment:
+    - meta_scope: comment.block
+    - match: /\*
+      push: block_comment
+    - match: \*/
+      scope: punctuation.definition.comment.end
+      pop: 1

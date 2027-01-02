@@ -35,8 +35,8 @@ Keep this list for open work. Add your name when you take a task and remove it w
 
 The diagnostics and the limits are done: `cauchy_has_limit` is an axiom that only counts for who uses it ([limits](test/language/types/limits/limits.1prover)). Keep `combine_totals`. What is left is mathematics:
 
-- Prove existence of [tagged integrals](playground/rectangles/integral.1prover) from continuity and derive the [Cauchy partitions](playground/rectangles/cauchy.1prover) from differentiability.
-- Prove the uniform remainder estimate in [has_primitive](playground/rectangles/fundamental.1prover) for logarithm and angle branches. Connect the principal parts to certified edges. The general residue theorem still needs holomorphic cancellation and the small-circle identity. See the [source map](playground/rectangles/COVERAGE.md).
+- Derive the [Cauchy partitions](playground/rectangles/cauchy.1prover) and strip cancellation from complex differentiability. [Existence](playground/rectangles/existence.1prover) now covers continuous edges and [bounds](playground/rectangles/bounds.1prover) covers shrinking squares.
+- Prove the uniform remainder estimate in [has_primitive](playground/rectangles/fundamental.1prover) for logarithm and angle branches. Identify the branch expressions with the certified integrals of the principal parts. The general residue theorem still needs holomorphic cancellation and the small-circle identity. See the [source map](playground/rectangles/COVERAGE.md).
 
 ## Proof language and trust
 

@@ -12,6 +12,8 @@ Everything in here is a program that runs in Odin and has clauses. `make verdict
 | [primitive_recursion](primitive_recursion) | an exercise sheet about primitive recursive functions |
 | [collections](collections/README.md), [self_formalisation](self_formalisation/README.md) | small copies of procedures of `core:` and of 1prover |
 | [prover](prover), [quantum_game](quantum_game) | a prover for first-order logic, and a game from a workshop |
+| [three_colors](three_colors/FRICTIONS.md) | three colors for a polygon with diagonals, and the guards of an art gallery |
+| [five_colors](five_colors/FRICTIONS.md) | five colors are enough for a planar graph that is cut into triangles, and Euler's formula |
 | `complex`, `reals`, `places`, `maps`, `dynamic_arrays`, `when`, `overview`, `control_flow`, `resolution`, `numbers`, `constants`, `lists`, `recursion`, `outside`, `together`, `old_in_requires` | one part of Odin or of 1prover each |
 | `language` | one folder for each part of the language: the clauses ([clauses.odin](language/clauses/clauses.odin) has all of them in one file), typed definitions, package variables, heap nodes, callbacks, contracts in their own file |
 | `wrong/language` | the same folders again, with what is false about them |
